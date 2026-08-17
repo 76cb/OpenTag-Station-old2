@@ -1,0 +1,86 @@
+# Testing strategy
+
+## Current checks
+
+The native suite validates the host-only foundation:
+
+- zero-based backend to one-based human toolhead translation;
+- stable-weight gating and discrepancy confirmation;
+- explicit backend capabilities;
+- bounded FIFO application events.
+
+Run:
+
+```bash
+.venv/bin/pio test --environment native
+.venv/bin/pio run --environment wt32-sc01-plus
+```
+
+The firmware build proves compilation only. It does not prove board, display,
+touch, scale, NFC, Wi-Fi, backend, or OTA behavior.
+
+## Host unit tests
+
+Any logic not requiring physical hardware belongs here: OpenPrintTag
+TLV/NDEF/CBOR codec and fixtures, UUID derivation, identity resolution,
+reconciliation, JSON parsers, capability detection, migrations, manifest and
+SemVer parsing, tag-write planning, and toolhead normalization.
+
+Fuzz/property tests target bounded parsers with malformed lengths, nesting,
+unknown CBOR types/keys, non-canonical ordering, and truncated data.
+
+## Backend contract tests
+
+Release CI will run pinned containers and fixtures. Spoolman tests exercise
+version, list/get, identity filtering, merge-safe extra fields, locations,
+measurement/remaining update, and verification. FilaBridge tests exercise
+health/version, printer IDs, all toolhead entries, zero-based mapping, map,
+status verification, unmap, conflicts, and printing state.
+
+Two lanes are maintained:
+
+- release compatibility: exact supported tags/images; failures block release;
+- upstream tracking: scheduled current-main/current-release probes; failures
+  open an incompatibility signal but never silently change production pins.
+
+## Hardware-in-the-loop gates
+
+### Board/display/touch
+
+Boot, render color/geometry test, verify rotation and all-screen touch points,
+backlight, PSRAM, storage, and reboot/reset diagnostics.
+
+### Scale
+
+Verify raw ADC, internal calibration, zero/tare, multiple reference weights,
+repeatability, creep/drift, stable detection, overload/negative handling,
+power-cycle persistence, and export/import. Test both empty and representative
+full spools without NFC field interference.
+
+### ST25R3916B / NFC-V
+
+1. Verify supply and clock electrically before RF.
+2. Read the IC identity over SPI and exercise IRQ/reset recovery.
+3. Initialize RFAL and field-on guard time.
+4. Inventory a known NFC-V tag and normalize UID.
+5. Read geometry, single/multiple blocks, and a full official tag.
+6. Write an allowed auxiliary field, read affected blocks, decode, and verify.
+7. Repeat after tag removal/replacement.
+
+Fault cases: removal during read/write, two tags, unsupported tag, malformed
+NDEF/CBOR, protected block, CRC/protocol error, timeout, field cycling, and
+recovery without reboot.
+
+### OTA
+
+Verify valid A→B and B→A updates, wrong hardware, oversize, truncated download,
+wrong digest, power loss during download, early candidate crash, crash loop,
+configuration migration rollback, calibration persistence, and backend-offline
+validation.
+
+## V0.1 end-to-end acceptance
+
+The product is not V0.1-complete until the physical station passes boot,
+OpenPrintTag read, gross/tare/remaining display, deterministic Spoolman
+resolution, live T1–T5 display, FilaBridge assignment plus re-read verification,
+reboot persistence, OTA, and deliberate rollback tests from the project brief.

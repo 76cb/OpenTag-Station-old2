@@ -1,0 +1,65 @@
+# Upstream compatibility baseline
+
+Research date: **2026-08-17**. “Inspected” means source/API analysis only; it is
+not a runtime interoperability claim.
+
+## Application integrations
+
+| Upstream | Revision/version | Status | Dependency boundary |
+|---|---|---|---|
+| OpenPrintTag | [`e0dab1a`](https://github.com/prusa3d/OpenPrintTag/commit/e0dab1ae16838d2c342e7cfc509455441b7d8eba), 2026-07-02 | Inspected, not implemented/tested | MIME record, regions, field maps, transaction rules |
+| Spoolman | v0.26.1 / [`6fd64f9`](https://github.com/Donkie/Spoolman/commit/6fd64f9ed441abeaad5e9c6831a0c7c3dacc2a23), 2026-08-17 | Source contract inspected, no live instance tested | `integrations/spoolman` only |
+| FilaBridge | latest tag v1.2.2; main [`f35cde8`](https://github.com/sargonas/filabridge/commit/f35cde87505e7a617307527b8e8431dd2dc65f62), 2026-08-11 | Correct maintained fork inspected, no live instance tested | `integrations/filabridge` only |
+| SpoolmanScale | [`ea0515a`](https://github.com/Niko11111/SpoolmanScale/commit/ea0515ad92ec2fcb65af8c5f0e2bc1a4d01d305b), 2026-08-16 | Hardware facts inspected only | No code/architecture dependency |
+
+OpenPrintTag intentionally avoids an explicit format version. Compatibility is
+therefore recorded by Git revision, MIME type, and fixture corpus revision.
+
+## NFC/RFAL
+
+| Component | Baseline | Status |
+|---|---|---|
+| ST25R3916B | [ST product documentation](https://www.st.com/en/nfc/st25r3916b.html) | Device capability inspected; module unknown |
+| RFAL | [STSW-ST25RFAL002](https://www.st.com/en/embedded-software/stsw-st25rfal002.html) and [UM2890 Rev 7](https://www.st.com/resource/en/user_manual/um2890-rfnfc-abstraction-layer-rfal-stmicroelectronics.pdf) | Selected upstream; source release not yet acquired/pinned |
+| X-CUBE-NFC6 | [ST product package](https://www.st.com/en/embedded-software/x-cube-nfc6.html) | Port/reference source only, not a build dependency |
+
+RFAL cannot yet be called reproducibly pinned. Before import, record the exact
+ST archive/release identifier, archive SHA-256, internal RFAL version, license
+text, and redistribution decision. Until then diagnostics say `not-vendored`.
+
+## Build dependencies
+
+| Component | Pin |
+|---|---|
+| PlatformIO Core | 6.1.19 |
+| PlatformIO Espressif 32 | 6.13.0 |
+| Arduino-ESP32 framework | 2.0.17 (provided by platform 6.13.0) |
+| LVGL | 8.3.11 |
+| LovyanGFX | 1.2.27 |
+| Adafruit NAU7802 | 1.0.8 |
+| Adafruit BusIO | 1.17.4 |
+| ArduinoJson | 7.4.3 |
+| Native PlatformIO platform | 1.2.1 |
+| Configuration schema | 1 |
+
+## Required Spoolman capabilities
+
+- runtime info and health;
+- list/filter/retrieve spool;
+- set or measure remaining weight with read-after-write verification;
+- locations;
+- configurable extra-field discovery and merge-safe values;
+- optional spool WebSocket updates.
+
+## Required FilaBridge capabilities
+
+- health/runtime version;
+- configured printers and stable printer IDs;
+- complete toolhead list/mappings;
+- map and unmap through zero-based IDs;
+- re-read mapping verification;
+- printer state for remapping warnings;
+- optional WebSocket status.
+
+An unknown upstream version is reported as untested, not automatically rejected.
+Individual features are enabled only by successful capability probes.
