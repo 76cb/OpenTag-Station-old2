@@ -1,0 +1,171 @@
+# Architecture
+
+## Design objective
+
+OpenTag Station is a recoverable local appliance, not a single-screen sketch.
+The architecture isolates hardware protocols, portable tag formats, backend
+contracts, domain policy, and presentation so each can evolve independently.
+
+## Layering
+
+```text
+Touchscreen UI        Web UI / local API
+         \              /
+          Application coordinator + state machine
+                       |
+        Domain services and normalized models
+          /             |               \
+ Spoolman adapter  FilaBridge adapter  update provider
+          |             |               |
+      HTTP/JSON     HTTP/JSON/WS       OTA platform
+
+ NFC manager  -> OpenPrintTag codec
+      |
+ NFC-V / ISO15693 protocol
+      |
+ ST RFAL -> ESP32 RFAL port -> ST25R3916B
+
+ Scale service -> NAU7802 driver
+```
+
+Dependency arrows point inward toward stable interfaces. In particular:
+
+- OpenPrintTag parsing has no dependency on RFAL or ST25R3916B.
+- ST25R3916B/RFAL has no knowledge of Spoolman, FilaBridge, or LVGL.
+- backend adapters produce normalized domain objects and structured errors.
+- UI controllers dispatch commands and render state; they do not issue backend
+  requests or implement reconciliation policy.
+
+## Runtime model
+
+FreeRTOS tasks will own slow or blocking work:
+
+| Task | Owns | Must not own |
+|---|---|---|
+| UI | LVGL calls and view state | HTTP, long NFC operations, flash writes |
+| NFC | RFAL worker, presence state, tag I/O | OpenPrintTag business decisions |
+| Scale | ADC sampling, filtering, stability | inventory writes |
+| Network | Wi-Fi, DNS, HTTP transport | UI transitions |
+| Backend | adapters, cache, assignment verification | LVGL calls |
+| Update | manifest/download/OTA validation | backend availability policy |
+
+Tasks exchange bounded events/commands. Payload ownership will be explicit and
+queues will have overflow diagnostics. No worker may wait forever; every NFC,
+DNS, HTTP, and OTA operation gets a deadline.
+
+## Application states
+
+The coordinator will use a typed state machine:
+
+```text
+BOOTING -> IDLE -> TAG_DETECTED -> READING_TAG -> TAG_PARSED
+                                             -> ERROR
+TAG_PARSED -> RESOLVING_SPOOL -> SPOOL_READY
+SPOOL_READY -> ASSIGNING -> ASSIGNMENT_COMPLETE -> SPOOL_READY
+SPOOL_READY -> RECONCILING -> WRITING_TAG -> SPOOL_READY
+```
+
+Tag presence is independently debounced as `NO_TAG`, `TAG_PRESENT`,
+`TAG_PROCESSED`, `TAG_REMOVED` so one stationary spool does not retrigger reads.
+
+## Domain services
+
+- `SpoolResolver`: deterministic instance UUID → configured Spoolman field →
+  cache → NFC UID → metadata candidates → explicit user choice.
+- `ToolheadManager`: obtains live mappings, applies reassignment/print safety,
+  commands the adapter, then re-reads state and compares the exact spool ID.
+- `WeightReconciler`: operates only on stable measurements and requires
+  confirmation above tolerance.
+- `TagProvisioner`: plans writes, preserves unknown CBOR, writes only affected
+  blocks, re-reads, decodes, and verifies.
+- `MaterialCompatibilityService`: advisory rules separate from mapping policy.
+- `UpdateManager`: validates a provider-neutral manifest and delegates safe OTA.
+
+## Source-of-truth and cache policy
+
+Caches always carry a confirmation timestamp and backend identity. Cached data
+may keep the UI useful offline but is never presented as newly verified. Offline
+destructive commands are not automatically replayed later. A stale assignment
+must be revalidated and confirmed.
+
+## Backend capability negotiation
+
+Connection success is distinct from feature availability. Adapters probe
+version and concrete operations, returning a capability bitset. Unexpected JSON
+is a structured `api_changed` error scoped to that feature. Other functions stay
+available.
+
+Version selection may later choose an internal parsing strategy or versioned
+adapter. No backend-specific path or JSON key is allowed outside its adapter.
+
+## Proposed final repository tree
+
+```text
+.
+├── platformio.ini
+├── partitions.csv
+├── VERSION
+├── docs/
+├── third_party/ST_RFAL/
+├── src/
+│   ├── application/
+│   ├── boards/
+│   ├── config/
+│   ├── core/
+│   ├── diagnostics/
+│   ├── domain/
+│   ├── events/
+│   ├── hardware/
+│   │   ├── display/
+│   │   ├── touch/
+│   │   ├── scale/
+│   │   └── nfc/st25r3916b/
+│   ├── integrations/
+│   │   ├── spoolman/
+│   │   └── filabridge/
+│   ├── logging/
+│   ├── nfc/
+│   │   ├── formats/openprinttag/
+│   │   └── protocols/nfcv/
+│   ├── ota/
+│   ├── platform/rfal/
+│   ├── services/
+│   ├── ui/
+│   ├── web/
+│   └── main.cpp
+├── test/
+├── tools/
+└── .github/workflows/
+```
+
+Only directories needed by the current milestone are instantiated. Empty
+architecture theatre is avoided, but new code must land in the boundary above.
+
+## Memory policy
+
+Network bodies, JSON documents, tag dumps, caches, and log rings receive fixed
+maximum sizes. The OpenPrintTag section maximum is 512 bytes; tag buffers will
+be sized from verified memory geometry and capped. Long-lived services avoid
+repeated dynamic allocation. PSRAM is useful for display buffers and bounded
+diagnostic export, not for hiding unbounded growth.
+
+## Development milestones and acceptance criteria
+
+| Phase | Scope | Acceptance criterion |
+|---:|---|---|
+| 0 | Research and foundation | Current upstream revisions are recorded; both native tests and pinned WT32 firmware build pass; unverified hardware is labeled. |
+| 1 | Board bring-up | Serial, display, full-screen touch, storage, PSRAM, reset diagnostics, and responsive LVGL loop pass on the actual board. |
+| 2 | ST25R3916B bring-up | Exact module/wiring is signed off; SPI identity, reset, IRQ, RFAL initialization, and recoverable timeout pass on hardware. |
+| 3 | NFC-V | A real tag inventories reliably; UID/geometry and single/multi-block reads work; block writes are re-read and verified; removal/errors recover without reboot. |
+| 4 | OpenPrintTag | Host fixtures pass and one real official-format tag is decoded, safely modified, written through ST25R3916B, re-read, and semantically verified. |
+| 5 | Scale | NAU7802 raw/tare/calibration/filter/stability behavior passes with reference weights; calibration survives power cycles and export/import. |
+| 6 | Spoolman | Version/capability probes and pinned contract tests pass; identity resolution is deterministic; remaining-weight writes are stable, explicit, merge-safe, and verified. |
+| 7 | FilaBridge | Pinned contract tests pass for printer/toolheads/mappings/map/unmap; zero-based IDs normalize once; assignment success requires exact state re-read. |
+| 8 | Main workflow | On hardware, place → identify → weigh → resolve → display T1–T5 → assign → verify completes while backend outages degrade safely. |
+| 9 | OTA | Valid A→B and B→A updates preserve config/calibration; manifest hardware/size/SHA checks reject bad images; an early crash rolls back. |
+| 10 | Web UI/API | Versioned `/api/v1` and browser UI use the same services as LVGL; config, diagnostics, logs, calibration, update, and raw-tag paths pass tests. |
+| 11 | Release hardening | Pinned compatibility, parser, migration, fault, performance, memory, HIL, and rollback suites pass; recovery artifacts and release documentation are published. |
+
+Every milestone must leave both the firmware environment and native tests
+buildable. Hardware-dependent milestones remain incomplete until exercised on
+the actual assembly.

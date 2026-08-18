@@ -1,0 +1,76 @@
+# Hardware assumptions and risks
+
+## Confirmed baseline
+
+| Item | Current basis | Status |
+|---|---|---|
+| MCU/display | WT32-SC01 Plus, ESP32-S3, 480 × 320 ST7796 | Source-inspected; not tested here |
+| Touch | FT6336U-compatible controller at I2C `0x38` | Source-inspected; not tested here |
+| Flash/PSRAM | 16 MB flash, QSPI PSRAM configuration | Build configuration only |
+| Scale ADC | NAU7802 at I2C `0x2A` | Source-inspected; not tested here |
+| Load cell | YZC-133, initial 2 kg target | User requirement |
+| NFC frontend | ST25R3916B, SPI, IRQ, reset/control | Mandatory; module/wiring unresolved |
+| Tag technology | NFC-V / ISO15693 | Confirmed by current OpenPrintTag specification |
+
+The built-in display/touch and external scale pins are centralized in
+`src/boards/wt32_sc01_plus_rev_a.hpp`. They were cross-checked against
+[SpoolmanScale at `ea0515a`](https://github.com/Niko11111/SpoolmanScale/commit/ea0515ad92ec2fcb65af8c5f0e2bc1a4d01d305b)
+because it uses the same physical platform. No source architecture or NFC code
+is reused.
+
+## Known board signals
+
+| Function | Signal |
+|---|---:|
+| NAU7802 SDA | GPIO 10 |
+| NAU7802 SCL | GPIO 11 |
+| Touch SDA | GPIO 6 |
+| Touch SCL | GPIO 5 |
+| Touch IRQ | GPIO 7 |
+| LCD backlight | GPIO 45 |
+| LCD WR / command / reset | GPIO 47 / 0 / 4 |
+| LCD D0..D7 | 9, 46, 3, 8, 18, 17, 16, 15 |
+
+These facts do **not** establish that any remaining WT32 header signal is safe
+or suitable for the NFC reader. ESP32-S3 strapping, flash/PSRAM, display, touch,
+USB, SD, and board-revision conflicts must be checked before assignment.
+
+## ST25R3916B integration risk
+
+ST documents the ST25R3916B as supporting NFC-V up to 53 kbit/s, a 512-byte
+FIFO, SPI up to 10 Mbit/s, IRQ/control GPIO, field/RSSI measurement, and
+high-output antenna drive. RFAL requires software-controlled chip select,
+interrupt handling, reset/control, monotonic timers, and protected bus/IRQ
+access in a multithreaded system.
+
+OpenPrintTag's current physical specification expects a circular reader antenna
+72–80 mm in diameter, 13.56 MHz resonance, typically 1 W RF output (1.6 W max),
+parallel and approximately concentric with the spool. A breakout board that only
+proves register communication is not enough; the antenna/module must meet the
+physical read-distance use case around the scale and LCD.
+
+## Required NFC hardware checkpoint
+
+Before assigning pins or enabling `OPENTAG_ENABLE_ST25R3916B`, provide or verify:
+
+1. exact module/board manufacturer and revision;
+2. schematic and connector pinout;
+3. supply and I/O voltage requirements;
+4. SPI/I2C selection strapping and any MCU/bus-select pin;
+5. CS, SCK, MOSI, MISO, IRQ, reset, and power/enable behavior;
+6. IRQ polarity/electrical type and required pull resistor;
+7. oscillator and antenna/matching network already present on the module;
+8. safe unused WT32-SC01 Plus header GPIOs for the exact board revision;
+9. measured antenna tuning with the final enclosure, load cell, display, and
+   representative spools.
+
+Until then, all NFC pins remain `-1`, RFAL is not vendored, and the boot firmware
+reports NFC disabled.
+
+## Scale assumptions
+
+The initial driver configuration will use the NAU7802 at 3.0 V LDO, gain 128,
+and a deliberately chosen sample rate after noise testing. Persistent scale data
+will include zero offset, calibration factor/reference weight, load-cell profile,
+and a schema version. A 5 kg cell is a profile/calibration change, not an
+application redesign.
