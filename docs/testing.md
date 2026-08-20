@@ -2,7 +2,7 @@
 
 ## Current checks
 
-The native suite currently validates 35 host-only cases across four suites:
+The native suite currently validates 49 host-only cases across six suites:
 
 - zero-based backend to one-based human toolhead translation;
 - stable-weight gating and discrepancy confirmation;
@@ -10,8 +10,8 @@ The native suite currently validates 35 host-only cases across four suites:
 - bounded FIFO application events;
 - valid and invalid typed application transitions;
 - debounced stationary-tag suppression and removal/re-presentation;
-- bounded queue/deadline contracts for UI, scale, NFC, network, backend, and
-  OTA owners;
+- bounded queue/deadline contracts for UI, configuration, scale, NFC, network,
+  backend, and OTA owners;
 - unresolved NFC wiring remains disabled.
 - the required ST25R3916B bring-up order, safe failure shutdown, and complete
   recovery without reboot;
@@ -29,6 +29,12 @@ The native suite currently validates 35 host-only cases across four suites:
   recovery, persistence failures, and creep warnings;
 - empty-spool source priority, invalid net-weight refusal, and distinct normal,
   warning, and confirmation-required reconciliation bands.
+- configuration defaults, legacy calibration migration, additive schema
+  migration, unknown-field preservation, transactional writes/imports,
+  credential redaction, hardware/range validation, and corrupt-primary backup
+  recovery;
+- incomplete first-run navigation, exponential reconnect backoff, and strict
+  HTTP URL parsing including credential, fragment, scheme, and port rejection.
 
 Run:
 
@@ -38,9 +44,10 @@ Run:
 ```
 
 The firmware build proves compilation of the display, touch, LVGL, storage,
-diagnostics, OpenPrintTag, NFC-V, ST25R3916B service, and NAU7802/scale task
-paths. It does not prove their physical behavior, or any RFAL/frontend, scale
-accuracy, Wi-Fi, backend, or OTA behavior.
+diagnostics, OpenPrintTag, NFC-V, ST25R3916B service, NAU7802/scale task,
+configuration/setup, Wi-Fi owner, and HTTP(S) transport paths. It does not prove
+their physical behavior, or any RFAL/frontend, scale accuracy, target-LAN,
+backend, or OTA behavior.
 
 ## Host unit tests
 

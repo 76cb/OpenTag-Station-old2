@@ -43,6 +43,7 @@ FreeRTOS tasks will own slow or blocking work:
 | Task | Owns | Must not own |
 |---|---|---|
 | UI | LVGL calls and view state | HTTP, long NFC operations, flash writes |
+| Configuration | serialized document commits and setup progress | LVGL calls |
 | NFC | RFAL worker, presence state, tag I/O | OpenPrintTag business decisions |
 | Scale | ADC sampling, filtering, stability | inventory writes |
 | Network | Wi-Fi, DNS, HTTP transport | UI transitions |
@@ -56,9 +57,12 @@ DNS, HTTP, and OTA operation gets a deadline.
 Phase 1 activates the UI owner as a pinned FreeRTOS task; it is the only context
 allowed to call LVGL. Phase 5 activates a separate scale task on the second I2C
 controller; NAU7802 startup/calibration is bounded, missing hardware is retried,
-and snapshots cross into UI diagnostics through atomics. NFC, network, backend,
-and OTA ownership contracts remain defined but their workers are not started
-until the corresponding subsystem exists.
+and snapshots cross into UI diagnostics through atomics. Phase 6 activates the
+network task and a bounded configuration worker. UI callbacks enqueue settings
+commits; only the configuration worker writes the LittleFS document. Network
+status crosses into diagnostics through a locked snapshot. NFC, backend, and
+OTA ownership contracts remain defined but their workers are not started until
+the corresponding subsystem exists.
 
 The NFC protocol, configurable ESP32 RFAL primitives, and frontend orchestration
 are now implemented behind bounded interfaces. The vendor RFAL binding is
@@ -173,11 +177,11 @@ diagnostic export, not for hiding unbounded growth.
 | 3 | NFC-V | Protocol contracts, single-tag/geometry/locks/read/write verification are unit-tested; RFAL binding and real-tag verification remain gated. |
 | 4 | OpenPrintTag | Official host fixtures decode and safely modify with semantic verification; real-tag transaction through ST25R3916B remains gated. |
 | 5 | Scale | NAU7802 raw/tare/calibration/filter/stability behavior passes with reference weights; calibration survives power cycles and export/import. |
-| 6 | Spoolman | Version/capability probes and pinned contract tests pass; identity resolution is deterministic; remaining-weight writes are stable, explicit, merge-safe, and verified. |
-| 7 | FilaBridge | Pinned contract tests pass for printer/toolheads/mappings/map/unmap; zero-based IDs normalize once; assignment success requires exact state re-read. |
-| 8 | Main workflow | On hardware, place → identify → weigh → resolve → display T1–T5 → assign → verify completes while backend outages degrade safely. |
-| 9 | OTA | Valid A→B and B→A updates preserve config/calibration; manifest hardware/size/SHA checks reject bad images; an early crash rolls back. |
-| 10 | Web UI/API | Versioned `/api/v1` and browser UI use the same services as LVGL; config, diagnostics, logs, calibration, update, and raw-tag paths pass tests. |
+| 6 | Configuration + networking | One migrated settings service, resilient first-run setup, Wi-Fi/backoff/status, and bounded CA-verified HTTP(S) pass host/build gates; physical LAN behavior remains gated. |
+| 7 | Spoolman | Version/capability probes and pinned contract tests pass; identity resolution is deterministic; remaining-weight writes are stable, explicit, merge-safe, and verified. |
+| 8 | FilaBridge + main workflow | Pinned contract tests pass for printer/toolheads/mappings/map/unmap; numbering normalizes once; place → identify → weigh → resolve → T1–T5 → assign → verify degrades safely. |
+| 9 | Web UI/API | Versioned `/api/v1` and browser UI use the same services as LVGL; config, diagnostics, logs, calibration, update, and raw-tag paths pass tests. |
+| 10 | OTA | Valid A→B and B→A updates preserve config/calibration; manifest hardware/size/SHA checks reject bad images; an early crash rolls back. |
 | 11 | Release hardening | Pinned compatibility, parser, migration, fault, performance, memory, HIL, and rollback suites pass; recovery artifacts and release documentation are published. |
 
 Every milestone must leave both the firmware environment and native tests

@@ -5,6 +5,7 @@
 
 #include <Preferences.h>
 
+#include "config/configuration_service.hpp"
 #include "services/scale_service.hpp"
 
 namespace opentag::platform::storage {
@@ -19,7 +20,9 @@ struct StorageStatus {
   std::uint64_t filesystem_used_bytes{0};
 };
 
-class StorageService final : public services::IScaleCalibrationStore {
+class StorageService final :
+    public config::IConfigurationDocumentStore,
+    public services::IScaleCalibrationStore {
  public:
   bool initialize(std::uint32_t now_ms);
   void poll(std::uint32_t now_ms);
@@ -28,6 +31,12 @@ class StorageService final : public services::IScaleCalibrationStore {
   load_scale_calibration() override;
   [[nodiscard]] core::Result<void> save_scale_calibration(
       const services::ScaleCalibration& calibration) override;
+  [[nodiscard]] core::Result<std::optional<std::string>>
+  load_configuration_document() override;
+  [[nodiscard]] core::Result<std::optional<std::string>>
+  load_configuration_backup_document() override;
+  [[nodiscard]] core::Result<void> save_configuration_document(
+      const std::string& document) override;
 
  private:
   static constexpr std::uint32_t healthy_boot_after_ms = 30000U;

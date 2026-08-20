@@ -5,8 +5,12 @@
 
 #include <lvgl.h>
 
+#include "application/configuration_worker.hpp"
+#include "config/configuration_service.hpp"
 #include "diagnostics/system_diagnostics.hpp"
 #include "hardware/display/wt32_display.hpp"
+#include "network/wifi_service.hpp"
+#include "services/first_run_setup.hpp"
 
 namespace opentag::ui {
 
@@ -14,8 +18,17 @@ class UiService {
  public:
   UiService(
       hardware::display::Wt32Display& display,
-      diagnostics::SystemDiagnostics& diagnostics)
-      : display_(display), diagnostics_(diagnostics) {}
+      diagnostics::SystemDiagnostics& diagnostics,
+      config::ConfigurationService& configuration,
+      services::FirstRunSetup& first_run_setup,
+      network::WifiService& network,
+      application::ConfigurationWorker& configuration_worker)
+      : display_(display),
+        diagnostics_(diagnostics),
+        configuration_(configuration),
+        first_run_setup_(first_run_setup),
+        network_(network),
+        configuration_worker_(configuration_worker) {}
 
   bool initialize();
   void run_once(std::uint32_t now_ms);
@@ -35,20 +48,46 @@ class UiService {
   static void touch_callback(lv_indev_drv_t* driver, lv_indev_data_t* data);
   static void brightness_callback(lv_event_t* event);
   static void sleep_callback(lv_event_t* event);
+  static void setup_back_callback(lv_event_t* event);
+  static void setup_next_callback(lv_event_t* event);
+  static void setup_toggle_callback(lv_event_t* event);
+  static void setup_save_callback(lv_event_t* event);
+  static void setup_scan_callback(lv_event_t* event);
+  static void setup_network_callback(lv_event_t* event);
+  static void setup_textarea_callback(lv_event_t* event);
+  static void setup_keyboard_callback(lv_event_t* event);
 
   bool allocate_buffers();
   void build_diagnostics_screen();
+  void build_setup_screen();
+  void build_current_screen();
   void refresh_diagnostics(std::uint32_t now_ms);
+  void refresh_setup();
+  lv_obj_t* create_setup_textarea(
+      std::int16_t y,
+      const char* placeholder,
+      const std::string& value,
+      std::size_t maximum_length,
+      bool password);
   void note_interaction(std::uint32_t now_ms);
 
   hardware::display::Wt32Display& display_;
   diagnostics::SystemDiagnostics& diagnostics_;
+  config::ConfigurationService& configuration_;
+  services::FirstRunSetup& first_run_setup_;
+  network::WifiService& network_;
+  application::ConfigurationWorker& configuration_worker_;
   lv_color_t* buffer_one_{nullptr};
   lv_color_t* buffer_two_{nullptr};
   std::size_t buffer_pixels_{0};
   bool buffers_in_psram_{false};
   bool initialized_{false};
   bool dimmed_{false};
+  bool showing_setup_{false};
+  std::uint8_t normal_brightness_percent_{80U};
+  std::uint32_t dim_after_ms_{dim_after_ms};
+  std::uint32_t sleep_after_ms_{sleep_after_ms};
+  std::string setup_feedback_;
   std::uint32_t last_tick_ms_{0};
   std::uint32_t last_refresh_ms_{0};
   std::uint32_t last_interaction_ms_{0};
@@ -60,6 +99,13 @@ class UiService {
   lv_obj_t* storage_label_{nullptr};
   lv_obj_t* touch_label_{nullptr};
   lv_obj_t* brightness_slider_{nullptr};
+  lv_obj_t* setup_progress_label_{nullptr};
+  lv_obj_t* setup_body_label_{nullptr};
+  lv_obj_t* setup_status_label_{nullptr};
+  lv_obj_t* setup_input_one_{nullptr};
+  lv_obj_t* setup_input_two_{nullptr};
+  lv_obj_t* setup_network_dropdown_{nullptr};
+  lv_obj_t* setup_keyboard_{nullptr};
 };
 
 }  // namespace opentag::ui

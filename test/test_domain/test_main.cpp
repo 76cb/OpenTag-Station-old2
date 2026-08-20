@@ -178,7 +178,7 @@ void test_stationary_tag_triggers_exactly_once_until_removed() {
 }
 
 void test_every_runtime_owner_has_bounded_queue_and_deadline() {
-  TEST_ASSERT_EQUAL_UINT(6U, opentag::application::task_contracts.size());
+  TEST_ASSERT_EQUAL_UINT(7U, opentag::application::task_contracts.size());
   for (const auto& contract : opentag::application::task_contracts) {
     TEST_ASSERT_GREATER_THAN_UINT(0U, contract.command_queue_depth);
     TEST_ASSERT_GREATER_THAN_UINT(0U, contract.maximum_block_ms);

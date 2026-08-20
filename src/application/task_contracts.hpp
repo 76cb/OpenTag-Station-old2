@@ -8,6 +8,7 @@ namespace opentag::application {
 
 enum class TaskOwner {
   ui,
+  configuration,
   scale,
   nfc,
   network,
@@ -25,8 +26,9 @@ struct TaskContract {
 // These are ownership and back-pressure contracts, not a requirement to start
 // idle tasks. A worker is created only when its subsystem is compiled and
 // initialized. The UI worker is the first active contract in Phase 1.
-inline constexpr std::array<TaskContract, 6> task_contracts = {{
+inline constexpr std::array<TaskContract, 7> task_contracts = {{
     {TaskOwner::ui, "ui", 16U, 20U},
+    {TaskOwner::configuration, "configuration", 8U, 1000U},
     {TaskOwner::scale, "scale", 8U, 1000U},
     {TaskOwner::nfc, "nfc", 8U, 250U},
     {TaskOwner::network, "network", 8U, 1000U},

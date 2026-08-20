@@ -14,7 +14,7 @@ void Application::setup() {
 
   const auto& build = diagnostics::build_info;
   Serial.println();
-  Serial.println("OpenTag Station Phase 5 scale integration");
+  Serial.println("OpenTag Station Phase 6 configuration and networking");
   Serial.printf("version=%s git=%s build=%s\n", build.project_version, build.git_sha, build.build_date);
   Serial.printf(
       "board=%s platform=%s framework=%s config_schema=%d\n",
@@ -33,11 +33,18 @@ void Application::setup() {
 
   const auto now_ms = millis();
   const bool storage_ready = storage_.initialize(now_ms);
+  const bool configuration_ready = configuration_.initialize().ok();
+  const auto configured = configuration_.snapshot();
   const bool display_ready = display_.initialize();
+  if (display_ready) display_.set_brightness(configured.device.brightness_percent);
   const auto idle_result = state_machine_.transition(ApplicationState::idle);
-  const bool ui_task_started = display_ready && start_ui_task();
+  const bool network_task_started = start_network_task();
+  const bool configuration_task_started = configuration_worker_.start();
+  const bool ui_task_started = display_ready && configuration_task_started &&
+      start_ui_task();
   const bool scale_task_started = start_scale_task();
-  if (!idle_result.ok() || !ui_task_started || !scale_task_started) {
+  if (!idle_result.ok() || !ui_task_started || !scale_task_started ||
+      !network_task_started || !configuration_task_started) {
     if (idle_result.ok()) {
       state_machine_.transition(ApplicationState::error);
     }
@@ -59,13 +66,17 @@ void Application::setup() {
       status.coredump_partition_present ? "present" : "missing",
       ui_task_started ? "started" : "ERROR");
   Serial.printf(
-      "heap=%lu min_heap=%lu psram=%lu free_psram=%lu storage=%s scale_task=%s\n",
+      "heap=%lu min_heap=%lu psram=%lu free_psram=%lu storage=%s config=%s "
+      "scale_task=%s network_task=%s config_task=%s\n",
       static_cast<unsigned long>(status.free_heap_bytes),
       static_cast<unsigned long>(status.minimum_free_heap_bytes),
       static_cast<unsigned long>(status.psram_total_bytes),
       static_cast<unsigned long>(status.psram_free_bytes),
       storage_ready ? "ready" : "degraded",
-      scale_task_started ? "started" : "ERROR");
+      configuration_ready ? "ready" : "degraded",
+      scale_task_started ? "started" : "ERROR",
+      network_task_started ? "started" : "ERROR",
+      configuration_task_started ? "started" : "ERROR");
 }
 
 void Application::loop() {
@@ -75,7 +86,7 @@ void Application::loop() {
     const auto status = diagnostics_.snapshot(now_ms);
     Serial.printf(
         "health uptime=%lus heap=%lu psram_free=%lu ui=%s scale=%s raw=%ld "
-        "stable=%s crash_streak=%u\n",
+        "stable=%s wifi=%s rssi=%ld ntp=%s crash_streak=%u\n",
         static_cast<unsigned long>(status.uptime_ms / 1000U),
         static_cast<unsigned long>(status.free_heap_bytes),
         static_cast<unsigned long>(status.psram_free_bytes),
@@ -83,6 +94,9 @@ void Application::loop() {
         services::to_string(status.scale_state),
         static_cast<long>(status.scale_raw_counts),
         status.scale_stable ? "yes" : "no",
+        network::to_string(status.wifi_state),
+        static_cast<long>(status.wifi_rssi_dbm),
+        status.ntp_ready ? "ready" : "pending",
         status.crash_streak);
     last_serial_diagnostics_ms_ = now_ms;
   }
@@ -101,6 +115,20 @@ bool Application::start_scale_task() {
              scale_priority,
              &scale_task_handle_,
              scale_core) == pdPASS;
+}
+
+bool Application::start_network_task() {
+  constexpr std::uint32_t network_stack_bytes = 8192U;
+  constexpr UBaseType_t network_priority = 1U;
+  constexpr BaseType_t network_core = 0;
+  return xTaskCreatePinnedToCore(
+             network_task_entry,
+             "opentag-network",
+             network_stack_bytes,
+             this,
+             network_priority,
+             &network_task_handle_,
+             network_core) == pdPASS;
 }
 
 bool Application::start_ui_task() {
@@ -160,6 +188,21 @@ void Application::scale_task_entry(void* context) {
     application->diagnostics_.set_scale_status(
         application->scale_.status(), application->scale_.calibration());
     vTaskDelay(pdMS_TO_TICKS(20U));
+  }
+}
+
+void Application::network_task_entry(void* context) {
+  auto* application = static_cast<Application*>(context);
+  application->diagnostics_.set_network_task_running(true);
+  const auto configured = application->configuration_.snapshot();
+  const auto initialized = application->network_.initialize(
+      configured.device, configured.wifi, millis());
+  (void)initialized;
+  application->diagnostics_.set_network_status(application->network_.status());
+  for (;;) {
+    application->network_.poll(millis());
+    application->diagnostics_.set_network_status(application->network_.status());
+    vTaskDelay(pdMS_TO_TICKS(100U));
   }
 }
 

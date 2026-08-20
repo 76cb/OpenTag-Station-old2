@@ -6,12 +6,17 @@
 #include <cstddef>
 #include <limits>
 #include <mutex>
+#include <string>
 
 namespace opentag::platform::storage {
 namespace {
 
 constexpr char scale_calibration_key[] = "scaleCal";
 constexpr std::uint32_t scale_calibration_magic = 0x5343414CU;  // SCAL
+constexpr char configuration_path[] = "/configuration.json";
+constexpr char configuration_staging_path[] = "/configuration.new";
+constexpr char configuration_backup_path[] = "/configuration.bak";
+constexpr std::size_t maximum_configuration_bytes = 16384U;
 
 struct StoredScaleCalibration {
   std::uint32_t magic;
@@ -40,6 +45,28 @@ std::uint32_t crc32(const void* data, std::size_t size) {
 
 core::Error storage_error(const char* message) {
   return {core::ErrorCategory::storage, message, false};
+}
+
+core::Result<std::optional<std::string>> read_document_file(const char* path) {
+  if (!LittleFS.exists(path)) {
+    return core::Result<std::optional<std::string>>::success(std::nullopt);
+  }
+  auto file = LittleFS.open(path, FILE_READ);
+  if (!file || file.isDirectory() || file.size() == 0U ||
+      file.size() > maximum_configuration_bytes) {
+    if (file) file.close();
+    return core::Result<std::optional<std::string>>::failure(
+        storage_error("configuration file has an invalid size or type"));
+  }
+  std::string document(file.size(), '\0');
+  const auto bytes_read = file.read(
+      reinterpret_cast<std::uint8_t*>(&document[0]), document.size());
+  file.close();
+  if (bytes_read != document.size()) {
+    return core::Result<std::optional<std::string>>::failure(
+        storage_error("configuration file could not be read completely"));
+  }
+  return core::Result<std::optional<std::string>>::success(std::move(document));
 }
 
 }  // namespace
@@ -171,6 +198,76 @@ core::Result<void> StorageService::save_scale_calibration(
       sizeof(stored)) {
     return core::Result<void>::failure(
         storage_error("scale calibration could not be persisted"));
+  }
+  return core::Result<void>::success();
+}
+
+core::Result<std::optional<std::string>>
+StorageService::load_configuration_document() {
+  if (!status_.filesystem_ready) {
+    return core::Result<std::optional<std::string>>::failure(
+        storage_error("LittleFS is unavailable for configuration"));
+  }
+  const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  return read_document_file(configuration_path);
+}
+
+core::Result<std::optional<std::string>>
+StorageService::load_configuration_backup_document() {
+  if (!status_.filesystem_ready) {
+    return core::Result<std::optional<std::string>>::failure(
+        storage_error("LittleFS is unavailable for configuration backup"));
+  }
+  const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  return read_document_file(configuration_backup_path);
+}
+
+core::Result<void> StorageService::save_configuration_document(
+    const std::string& document) {
+  if (!status_.filesystem_ready) {
+    return core::Result<void>::failure(
+        storage_error("LittleFS is unavailable for configuration"));
+  }
+  if (document.empty() || document.size() > maximum_configuration_bytes) {
+    return core::Result<void>::failure(
+        storage_error("configuration document size is invalid"));
+  }
+
+  const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  auto staging = LittleFS.open(configuration_staging_path, FILE_WRITE);
+  if (!staging || staging.write(
+          reinterpret_cast<const std::uint8_t*>(document.data()),
+          document.size()) != document.size()) {
+    if (staging) staging.close();
+    return core::Result<void>::failure(
+        storage_error("configuration staging write failed"));
+  }
+  staging.flush();
+  staging.close();
+  const auto verified = read_document_file(configuration_staging_path);
+  if (!verified.ok() || !verified.value().has_value() ||
+      *verified.value() != document) {
+    return core::Result<void>::failure(
+        storage_error("configuration staging verification failed"));
+  }
+
+  if (LittleFS.exists(configuration_backup_path) &&
+      !LittleFS.remove(configuration_backup_path)) {
+    return core::Result<void>::failure(
+        storage_error("previous configuration backup could not be replaced"));
+  }
+  const bool had_primary = LittleFS.exists(configuration_path);
+  if (had_primary &&
+      !LittleFS.rename(configuration_path, configuration_backup_path)) {
+    return core::Result<void>::failure(
+        storage_error("configuration backup could not be created"));
+  }
+  if (!LittleFS.rename(configuration_staging_path, configuration_path)) {
+    if (had_primary) {
+      LittleFS.rename(configuration_backup_path, configuration_path);
+    }
+    return core::Result<void>::failure(
+        storage_error("configuration commit failed"));
   }
   return core::Result<void>::success();
 }

@@ -75,6 +75,23 @@ SystemSnapshot SystemDiagnostics::snapshot(std::uint32_t now_ms) const {
       scale_zero_offset_counts_.load(std::memory_order_relaxed);
   result.scale_factor_millicounts_per_gram =
       scale_factor_millicounts_per_gram_.load(std::memory_order_relaxed);
+  result.network_task_running =
+      network_task_running_.load(std::memory_order_relaxed);
+  {
+    const std::lock_guard<std::mutex> lock(network_mutex_);
+    result.wifi_state = network_status_.state;
+    result.wifi_configured = network_status_.configured;
+    result.wifi_connected = network_status_.connected;
+    result.wifi_scan_running = network_status_.scan_running;
+    result.mdns_ready = network_status_.mdns_ready;
+    result.ntp_ready = network_status_.ntp_ready;
+    result.wifi_ssid = network_status_.ssid;
+    result.wifi_rssi_dbm = network_status_.rssi_dbm;
+    result.ip_address = network_status_.ip_address;
+    result.gateway = network_status_.gateway;
+    result.dns_server = network_status_.dns_server;
+    result.wifi_reconnect_attempts = network_status_.reconnect_attempts;
+  }
   return result;
 }
 
@@ -107,6 +124,11 @@ void SystemDiagnostics::set_scale_status(
           ? bounded_int32(calibration->counts_per_gram * 1000.0)
           : 0,
       std::memory_order_relaxed);
+}
+
+void SystemDiagnostics::set_network_status(const network::WifiStatus& status) {
+  const std::lock_guard<std::mutex> lock(network_mutex_);
+  network_status_ = status;
 }
 
 }  // namespace opentag::diagnostics

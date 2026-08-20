@@ -2,39 +2,50 @@
 
 ## Storage boundary
 
-Application code will use one settings service; it will not address arbitrary
-NVS keys. The persisted document has a schema version and logical categories:
+Application code uses `ConfigurationService`; it does not address arbitrary
+NVS keys. The persisted `/configuration.json` document has a schema version and
+logical categories:
 
 - device identity and hardware revision;
-- Wi-Fi networks and mDNS/time settings;
+- Wi-Fi credentials and reconnect settings;
 - Spoolman URL/auth and configurable identity field keys;
 - FilaBridge URL/auth and selected printer ID;
 - scale calibration and load-cell profile;
 - toolhead enhancement profiles;
 - display/user preferences;
 - update channel/provider policy;
-- identity-resolution cache.
+- first-run setup progress.
 
-Credentials use a separate protected namespace where practical. Get/export APIs
-return only `configured: true`, never a secret value. Logs redact URLs with
-embedded user information, authorization headers, passwords, tokens, and SSIDs
-where appropriate.
+Each local toolhead profile stores backend ID, display name, nozzle diameter,
+enabled state, nozzle material, maximum temperature, and operator notes.
+
+Default export removes the Wi-Fi SSID/password, backend authentication tokens,
+and custom CA certificates, replacing them with configured-state flags.
+Credential-inclusive export is an explicit operation. Noncredential import
+preserves the station's existing credentials rather than clearing or accepting
+secrets from the input document.
 
 ## Schema baseline
 
-The foundation defines schema 1 as the minimum and maximum readable version.
-The Phase 5 scale implementation stores one central, fixed-size schema-1
-calibration record with a magic value and CRC-32. It contains zero offset,
-signed counts per gram, reference mass, and load-cell capacity. Invalid or
-unknown-schema records are rejected. Phase 6 will migrate this into a complete
-document plus checksum and retain unknown keys on read/write. Calibration stays
-a first-class subtree, not an incidental preference.
+Schema 2 is the current write format. Schema 1 is accepted and migrated
+additively to schema 2. Unknown top-level and nested fields survive subsequent
+known-field edits and exports. Newer schemas, a different hardware ID, invalid
+types/ranges, malformed JSON, and documents above 16 KiB are rejected before
+the live configuration changes.
+
+On the first schema-2 boot, the Phase 5 CRC-protected schema-1 NVS scale record
+is imported into the document. New scale calibrations update the central
+document and mirror the legacy record so an older firmware rollback retains a
+usable calibration.
 
 ## Migration rules
 
-Each migration is a pure, host-tested `N -> N+1` transform. It is idempotent at
-its declared target, preserves unrelated/unknown values, and commits atomically
-through write-new/verify/swap. Migrations are additive whenever possible.
+Each migration is a host-tested `N -> N+1` transform. It is idempotent at its
+declared target, preserves unrelated/unknown values, and commits through
+write-new/readback-verify/backup/rename. If the primary document is unreadable
+or invalid, initialization validates `/configuration.bak`, restores it through
+the same transaction, and reports that backup recovery occurred. A failed
+write never replaces the live in-memory settings.
 
 An OTA candidate must not destructively migrate the only readable copy before
 firmware validation. If a change cannot remain backward-readable, the updater
@@ -47,3 +58,21 @@ Export produces versioned JSON with hardware/product metadata and excludes
 credentials by default. Including credentials requires an explicit option and a
 fresh local confirmation. Import validates size, schema range, value types, and
 hardware compatibility before staging; it never partially applies a document.
+
+## Runtime ownership
+
+Initialization and migration occur during boot. Interactive UI saves use the
+bounded configuration queue; its worker serializes flash writes and requests a
+Wi-Fi reconfiguration only when hostname or Wi-Fi policy changes. The LVGL task
+never writes flash. Scale calibration uses the same service from the scale
+owner.
+
+## First-run behavior
+
+The on-device sequence is Welcome, Wi-Fi, Spoolman, FilaBridge, printer
+selection, scale calibration, NFC status, and Ready. All steps remain navigable
+when incomplete. Backend reachability is informational and does not gate the
+ability to reach diagnostics or revisit setup.
+
+Physical power-loss recovery, flash wear, and backup/restore still require
+verification on the target board.

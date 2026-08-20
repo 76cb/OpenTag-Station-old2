@@ -14,7 +14,7 @@ no PN532 implementation or fallback.
 ## Project status
 
 The repository contains the Phase 0 research baseline and implemented,
-compiled software through Phase 5:
+compiled software through Phase 6:
 
 - pinned PlatformIO, ESP32, LVGL, display, scale, and JSON dependencies;
 - A/B OTA partition layout;
@@ -46,18 +46,29 @@ compiled software through Phase 5:
   persistence;
 - strict gross/empty/net weight semantics, documented empty-weight source
   priority, and normal/warning/confirmation reconciliation bands;
-- 35 native tests covering the domain foundation, official OpenPrintTag
+- one schema-versioned configuration service with additive migration,
+  unknown-field preservation, validated/redacted export and import, atomic
+  LittleFS staging, backup recovery, and legacy scale-calibration migration;
+- an eight-step on-device first-run flow that remains navigable while Wi-Fi or
+  either backend is unavailable, with flash writes delegated to a bounded
+  configuration worker rather than the LVGL owner;
+- a dedicated Wi-Fi owner with asynchronous scan, stored credentials,
+  bounded connection attempts, exponential reconnect, DHCP/RSSI/IP/DNS/mDNS/NTP
+  diagnostics, plus bounded HTTP and CA-verified HTTPS transport;
+- 49 native tests covering the domain foundation, official OpenPrintTag
   fixtures and malformed inputs, NFC-V safety, frontend recovery, and scale
-  processing/fault behavior.
+  processing/fault behavior, configuration transactions/migrations/recovery,
+  setup navigation, URL policy, and reconnect backoff.
 
-The Phase 1–5 software sources and WT32 firmware image compile, and the host
+The Phase 1–6 software sources and WT32 firmware image compile, and the host
 tests pass.
 Display, touch, backlight, storage, and PSRAM behavior still require execution
 on the actual board, so Phase 1 is not hardware-verified. NFC cannot be connected
 to a real frontend until the exact module/wiring and RFAL distribution gates are
 resolved. Scale hardware behavior and physical calibration are not verified.
-Networking, backend adapters, the production UI/web UI, and OTA installation
-are not yet implemented.
+Wi-Fi and transport behavior still require physical/on-network validation.
+Backend adapters, the production workflow/web UI, and OTA installation are not
+yet implemented.
 
 ## Responsibilities
 
@@ -114,7 +125,8 @@ Connect the WT32-SC01 Plus over USB, identify its serial port, and run:
 .venv/bin/pio device monitor --baud 115200 --port PORT
 ```
 
-The firmware boots to serial and an on-device hardware diagnostics screen. Use
+The firmware boots to serial and the on-device first-run flow; diagnostics
+remain reachable even when setup is incomplete. Use
 the full display, brightness slider, and Sleep button to verify touch geometry,
 backlight control, and wake behavior. Confirm NVS, LittleFS, coredump, heap,
 PSRAM, and live scale state on screen and in the serial health line. Follow the
@@ -150,7 +162,10 @@ both application slots.
 - The scale subsystem is compiled and host-tested but the NAU7802/load cell,
   calibration accuracy, repeatability, and persistence remain unverified on the
   physical station.
-- Networking, backend adapters, production touchscreen/web UI, and OTA
+- Phase 6 configuration and networking compile and their platform-independent
+  policy is host-tested, but Wi-Fi association, DHCP/DNS/mDNS/NTP, HTTP, and
+  CA-verified HTTPS remain unverified on the physical station and target LAN.
+- Backend adapters, the production touchscreen workflow/web UI, and OTA
   installation remain planned boundaries rather than completed features.
 
 ## Documentation

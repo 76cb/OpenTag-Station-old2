@@ -2,8 +2,11 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
+#include <string>
 
 #include "hardware/display/wt32_display.hpp"
+#include "network/wifi_service.hpp"
 #include "platform/storage/storage_service.hpp"
 #include "services/scale_service.hpp"
 
@@ -39,6 +42,19 @@ struct SystemSnapshot {
   std::int32_t scale_gross_milligrams{0};
   std::int32_t scale_zero_offset_counts{0};
   std::int32_t scale_factor_millicounts_per_gram{0};
+  bool network_task_running{false};
+  network::WifiState wifi_state{network::WifiState::uninitialized};
+  bool wifi_configured{false};
+  bool wifi_connected{false};
+  bool wifi_scan_running{false};
+  bool mdns_ready{false};
+  bool ntp_ready{false};
+  std::string wifi_ssid;
+  std::int32_t wifi_rssi_dbm{0};
+  std::string ip_address;
+  std::string gateway;
+  std::string dns_server;
+  std::uint32_t wifi_reconnect_attempts{0U};
 };
 
 class SystemDiagnostics {
@@ -58,6 +74,10 @@ class SystemDiagnostics {
   void set_scale_status(
       const services::ScaleStatus& status,
       const std::optional<services::ScaleCalibration>& calibration);
+  void set_network_task_running(bool running) {
+    network_task_running_.store(running, std::memory_order_relaxed);
+  }
+  void set_network_status(const network::WifiStatus& status);
   [[nodiscard]] static const char* current_reset_reason();
 
  private:
@@ -80,6 +100,9 @@ class SystemDiagnostics {
   std::atomic<std::int32_t> scale_gross_milligrams_{0};
   std::atomic<std::int32_t> scale_zero_offset_counts_{0};
   std::atomic<std::int32_t> scale_factor_millicounts_per_gram_{0};
+  std::atomic_bool network_task_running_{false};
+  mutable std::mutex network_mutex_;
+  network::WifiStatus network_status_;
 };
 
 }  // namespace opentag::diagnostics

@@ -43,12 +43,28 @@ Versioning once releases begin.
   central storage service.
 - Strict gross/empty/net weight semantics, deterministic empty-spool source
   priority, and normal/warning/confirmation reconciliation policy.
+- Central schema-2 JSON configuration service with additive schema-1 migration,
+  unknown-field preservation, hardware/range validation, credential-redacted
+  export, guarded import, atomic LittleFS staging, and validated backup recovery.
+- Migration of Phase 5 scale calibration into the central document while
+  retaining the CRC-protected legacy mirror for rollback compatibility.
+- Navigable eight-step first-run setup covering Wi-Fi, Spoolman, FilaBridge,
+  printer identity, scale, NFC status, and readiness without requiring online
+  backends.
+- A bounded configuration worker so LVGL callbacks never perform flash writes.
+- Wi-Fi scan/connect/reconnect ownership with stored credentials, bounded
+  connection attempts, exponential backoff, DHCP/RSSI/IP/DNS/mDNS/NTP status,
+  and on-device diagnostics.
+- Bounded HTTP transport with strict URL/header/body/response limits,
+  redirects disabled, explicit DNS errors, and CA-verified HTTPS only.
 
 ### Verified
 
-- Thirty-five native unit tests pass.
+- Forty-nine native unit tests pass.
 - WT32-SC01 Plus firmware compiles against the pinned dependency set.
 - Physical Phase 1 hardware verification remains outstanding.
 - Physical ST25R3916B, NFC-V, and OpenPrintTag verification remains outstanding.
 - Physical NAU7802/load-cell calibration and repeatability verification remains
+  outstanding.
+- Physical Wi-Fi, DNS, mDNS, NTP, HTTP, and HTTPS verification remains
   outstanding.
