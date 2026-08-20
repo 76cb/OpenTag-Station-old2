@@ -2,12 +2,17 @@
 
 ## Current checks
 
-The native suite validates the host-only foundation:
+The native suite currently validates nine host-only cases:
 
 - zero-based backend to one-based human toolhead translation;
 - stable-weight gating and discrepancy confirmation;
 - explicit backend capabilities;
-- bounded FIFO application events.
+- bounded FIFO application events;
+- valid and invalid typed application transitions;
+- debounced stationary-tag suppression and removal/re-presentation;
+- bounded queue/deadline contracts for UI, scale, NFC, network, backend, and
+  OTA owners;
+- unresolved NFC wiring remains disabled.
 
 Run:
 
@@ -16,8 +21,9 @@ Run:
 .venv/bin/pio run --environment wt32-sc01-plus
 ```
 
-The firmware build proves compilation only. It does not prove board, display,
-touch, scale, NFC, Wi-Fi, backend, or OTA behavior.
+The Phase 1 firmware build proves compilation of the actual display, touch,
+LVGL, storage, and diagnostics paths. It does not prove their physical behavior,
+or any scale, NFC, Wi-Fi, backend, or OTA behavior.
 
 ## Host unit tests
 
@@ -47,8 +53,19 @@ Two lanes are maintained:
 
 ### Board/display/touch
 
-Boot, render color/geometry test, verify rotation and all-screen touch points,
-backlight, PSRAM, storage, and reboot/reset diagnostics.
+Flash the Phase 1 image and verify:
+
+1. the 480 × 320 diagnostics screen renders with correct color and orientation;
+2. touch reaches all four corners and the brightness slider tracks accurately;
+3. brightness, automatic dim, Sleep, and a consumed first-touch wake operate;
+4. the screen reports PSRAM buffers (or the deliberate internal fallback), NVS,
+   LittleFS, and the coredump partition;
+5. serial health output remains responsive for at least 30 minutes;
+6. reset reason changes appropriately after software reset, watchdog test, and
+   power cycle;
+7. an interrupted boot increments crash streak, while 30 seconds of healthy
+   uptime clears the persisted boot-pending marker;
+8. a post-provisioning LittleFS mount failure does not format stored data.
 
 ### Scale
 

@@ -13,8 +13,8 @@ no PN532 implementation or fallback.
 
 ## Project status
 
-The repository currently contains the Phase 0 research baseline and a minimal,
-compilable firmware foundation:
+The repository contains the Phase 0 research baseline and the compiled Phase 1
+board bring-up:
 
 - pinned PlatformIO, ESP32, LVGL, display, scale, and JSON dependencies;
 - A/B OTA partition layout;
@@ -23,10 +23,22 @@ compilable firmware foundation:
 - normalized domain models and backend interfaces;
 - a bounded application-event primitive;
 - deterministic build metadata;
-- native tests for toolhead numbering, capabilities, events, and weight safety.
+- a LovyanGFX ST7796 parallel display and FT6336-compatible touch driver using
+  the centralized WT32-SC01 Plus profile;
+- a dedicated LVGL owner task with PSRAM draw buffers and an internal-memory
+  fallback, touch debounce/range checks, brightness, dim, sleep, and wake;
+- NVS boot/crash tracking, one-time LittleFS provisioning, coredump partition
+  detection, reset reason, uptime, heap, and PSRAM diagnostics;
+- a hardware diagnostics screen and typed application/tag-presence state
+  machines;
+- native tests for workflow transitions, stationary-tag suppression, task
+  contracts, toolhead numbering, capabilities, events, and weight safety.
 
-The display, touch, scale, NFC, networking, web UI, and OTA installer are **not
-yet initialized by the firmware**. No physical hardware result is claimed.
+The Phase 1 sources and WT32 firmware image compile, and the host tests pass.
+Display, touch, backlight, storage, and PSRAM behavior still require execution
+on the actual board, so Phase 1 is not hardware-verified. Scale, NFC, networking,
+backend adapters, the production UI/web UI, and OTA installation are not yet
+implemented.
 
 ## Responsibilities
 
@@ -83,10 +95,12 @@ Connect the WT32-SC01 Plus over USB, identify its serial port, and run:
 .venv/bin/pio device monitor --baud 115200 --port PORT
 ```
 
-This foundation boots to serial diagnostics only. It does not initialize the
-display, scale, storage, networking, or NFC hardware. In particular, do not
-enable the NFC build flag until the exact ST25R3916B module and wiring checkpoint
-have been signed off.
+The firmware boots to serial and an on-device hardware diagnostics screen. Use
+the full display, brightness slider, and Sleep button to verify touch geometry,
+backlight control, and wake behavior. Confirm NVS, LittleFS, coredump, heap, and
+PSRAM status on screen and in the serial health line. Do not enable the NFC build
+flag until the exact ST25R3916B module and wiring checkpoint have been signed
+off.
 
 ## Firmware updates and recovery
 
@@ -104,13 +118,15 @@ both application slots.
 
 ## Known limitations
 
-- No subsystem has been exercised on physical hardware in this repository.
+- Phase 1 display, touch, backlight, PSRAM, persistence, and reset diagnostics
+  are compiled but have not been exercised on physical hardware in this
+  repository.
 - ST RFAL is selected but not yet acquired, pinned, or vendored under ST's terms.
 - The ST25R3916B module, antenna, and WT32 pin assignment remain unresolved.
 - Spoolman and FilaBridge contracts were source-inspected, not tested against
   running instances.
-- Touchscreen/web UI, persistence, networking, adapters, and OTA installation
-  are planned boundaries, not implemented features.
+- Scale, NFC, networking, backend adapters, production touchscreen/web UI, and
+  OTA installation remain planned boundaries rather than completed features.
 
 ## Documentation
 

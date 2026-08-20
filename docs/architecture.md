@@ -53,6 +53,12 @@ Tasks exchange bounded events/commands. Payload ownership will be explicit and
 queues will have overflow diagnostics. No worker may wait forever; every NFC,
 DNS, HTTP, and OTA operation gets a deadline.
 
+Phase 1 activates the UI owner as a pinned FreeRTOS task; it is the only context
+allowed to call LVGL. Scale, NFC, network, backend, and OTA ownership contracts
+have bounded queue/deadline definitions but their workers are deliberately not
+started until the corresponding subsystem exists. This avoids idle task stacks
+while preserving the intended concurrency boundary.
+
 ## Application states
 
 The coordinator will use a typed state machine:
@@ -154,7 +160,7 @@ diagnostic export, not for hiding unbounded growth.
 | Phase | Scope | Acceptance criterion |
 |---:|---|---|
 | 0 | Research and foundation | Current upstream revisions are recorded; both native tests and pinned WT32 firmware build pass; unverified hardware is labeled. |
-| 1 | Board bring-up | Serial, display, full-screen touch, storage, PSRAM, reset diagnostics, and responsive LVGL loop pass on the actual board. |
+| 1 | Board bring-up | Implemented and compiled; serial, display, full-screen touch, storage, PSRAM, reset diagnostics, and responsive LVGL loop must still pass on the actual board. |
 | 2 | ST25R3916B bring-up | Exact module/wiring is signed off; SPI identity, reset, IRQ, RFAL initialization, and recoverable timeout pass on hardware. |
 | 3 | NFC-V | A real tag inventories reliably; UID/geometry and single/multi-block reads work; block writes are re-read and verified; removal/errors recover without reboot. |
 | 4 | OpenPrintTag | Host fixtures pass and one real official-format tag is decoded, safely modified, written through ST25R3916B, re-read, and semantically verified. |

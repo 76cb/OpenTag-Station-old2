@@ -4,9 +4,9 @@
 
 | Item | Current basis | Status |
 |---|---|---|
-| MCU/display | WT32-SC01 Plus, ESP32-S3, 480 × 320 ST7796 | Source-inspected; not tested here |
-| Touch | FT6336U-compatible controller at I2C `0x38` | Source-inspected; not tested here |
-| Flash/PSRAM | 16 MB flash, QSPI PSRAM configuration | Build configuration only |
+| MCU/display | WT32-SC01 Plus, ESP32-S3, 480 × 320 ST7796 | Driver implemented and compiled; hardware test pending |
+| Touch | FT6336U-compatible controller at I2C `0x38` | Driver implemented and compiled; hardware test pending |
+| Flash/PSRAM | 16 MB flash, QSPI PSRAM configuration | Diagnostics/buffer policy compiled; hardware test pending |
 | Scale ADC | NAU7802 at I2C `0x2A` | Source-inspected; not tested here |
 | Load cell | YZC-133, initial 2 kg target | User requirement |
 | NFC frontend | ST25R3916B, SPI, IRQ, reset/control | Mandatory; module/wiring unresolved |
@@ -17,6 +17,27 @@ The built-in display/touch and external scale pins are centralized in
 [SpoolmanScale at `ea0515a`](https://github.com/Niko11111/SpoolmanScale/commit/ea0515ad92ec2fcb65af8c5f0e2bc1a4d01d305b)
 because it uses the same physical platform. No source architecture or NFC code
 is reused.
+
+## Phase 1 bring-up behavior
+
+The firmware configures the ST7796 at 40 MHz over the board's 8-bit parallel
+bus, rotates its native 320 × 480 panel to 480 × 320 landscape, and configures
+the FT6336-compatible controller on I2C port 1 at 400 kHz. Touch coordinates are
+range-checked and debounced before reaching LVGL. Backlight PWM runs on the
+verified GPIO/channel and supports brightness, idle dimming, explicit sleep,
+and touch wake.
+
+LVGL requests two 480 × 40-line RGB565 buffers from PSRAM. Rendering remains
+available with one PSRAM buffer if the second allocation fails, or a 480 ×
+20-line internal-memory buffer if PSRAM allocation fails entirely. The hardware
+diagnostics screen reports the actual allocation path.
+
+NVS stores boot count, boot-pending health, and a saturated crash streak. A
+factory-blank LittleFS partition is formatted once and marked provisioned in
+NVS; later mount failures are reported without automatic reformatting. The
+firmware detects the coredump partition and displays reset reason, uptime, heap,
+minimum heap, and PSRAM totals. These behaviors are compiled, not yet physically
+verified.
 
 ## Known board signals
 
