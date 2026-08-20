@@ -70,10 +70,26 @@ Versioning once releases begin.
 - Schema-3 confirmed spool identity mappings with additive schema-1/schema-2
   migrations, bounded persistence, normalization, and duplicate-conflict
   rejection.
+- Phase 8 FilaBridge adapter pinned to the revalidated v1.2.2/current-main
+  external API contract, with stable printer discovery, normalized printer
+  states, complete toolhead mappings, bounded JSON/HTTP, auth-proxy headers,
+  guarded capabilities, assignment, and unassignment.
+- Exact assignment transactions with live precondition revalidation, occupied
+  toolhead confirmation, active/unverified-printer-state advanced override,
+  guarded read-only compatibility mode, disabled-profile enforcement, a single
+  non-replayed mutation, and mandatory mapping readback verification.
+- Advisory material/toolhead checks for abrasive filament on brass, temperature
+  and minimum-nozzle limits, flexible/support material, and disabled profiles.
+- A thread-safe end-to-end workflow snapshot preserving OpenPrintTag and scale
+  data during Spoolman/FilaBridge outages, rejecting ambiguous matches, and
+  carrying reconciliation and assignment results to the UI.
+- A bounded backend FreeRTOS owner plus a Prusa XL-first LVGL screen displaying
+  live T1–T5 assignments and explicit replacement/active-print warnings without
+  performing HTTP from touch callbacks.
 
 ### Verified
 
-- Sixty-nine native unit tests pass.
+- Ninety-seven native unit tests pass across twelve suites.
 - WT32-SC01 Plus firmware compiles against the pinned dependency set.
 - Physical Phase 1 hardware verification remains outstanding.
 - Physical ST25R3916B, NFC-V, and OpenPrintTag verification remains outstanding.
@@ -81,3 +97,5 @@ Versioning once releases begin.
   outstanding.
 - Physical Wi-Fi, DNS, mDNS, NTP, HTTP, and HTTPS verification remains
   outstanding.
+- Live Spoolman v0.26.1, FilaBridge v1.2.2, and five-toolhead assignment
+  verification remain outstanding.

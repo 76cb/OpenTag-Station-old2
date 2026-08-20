@@ -14,7 +14,7 @@ void Application::setup() {
 
   const auto& build = diagnostics::build_info;
   Serial.println();
-  Serial.println("OpenTag Station Phase 6 configuration and networking");
+  Serial.println("OpenTag Station Phase 8 verified FilaBridge workflow");
   Serial.printf("version=%s git=%s build=%s\n", build.project_version, build.git_sha, build.build_date);
   Serial.printf(
       "board=%s platform=%s framework=%s config_schema=%d\n",
@@ -35,16 +35,22 @@ void Application::setup() {
   const bool storage_ready = storage_.initialize(now_ms);
   const bool configuration_ready = configuration_.initialize().ok();
   const auto configured = configuration_.snapshot();
+  spoolman_.configure(configured.spoolman);
+  filabridge_.configure(configured.filabridge);
+  spool_resolver_.configure(configured.spoolman);
   const bool display_ready = display_.initialize();
   if (display_ready) display_.set_brightness(configured.device.brightness_percent);
   const auto idle_result = state_machine_.transition(ApplicationState::idle);
   const bool network_task_started = start_network_task();
   const bool configuration_task_started = configuration_worker_.start();
+  const bool backend_task_started = backend_worker_.start();
   const bool ui_task_started = display_ready && configuration_task_started &&
+      backend_task_started &&
       start_ui_task();
   const bool scale_task_started = start_scale_task();
   if (!idle_result.ok() || !ui_task_started || !scale_task_started ||
-      !network_task_started || !configuration_task_started) {
+      !network_task_started || !configuration_task_started ||
+      !backend_task_started) {
     if (idle_result.ok()) {
       state_machine_.transition(ApplicationState::error);
     }
@@ -67,7 +73,7 @@ void Application::setup() {
       ui_task_started ? "started" : "ERROR");
   Serial.printf(
       "heap=%lu min_heap=%lu psram=%lu free_psram=%lu storage=%s config=%s "
-      "scale_task=%s network_task=%s config_task=%s\n",
+      "scale_task=%s network_task=%s config_task=%s backend_task=%s\n",
       static_cast<unsigned long>(status.free_heap_bytes),
       static_cast<unsigned long>(status.minimum_free_heap_bytes),
       static_cast<unsigned long>(status.psram_total_bytes),
@@ -76,7 +82,8 @@ void Application::setup() {
       configuration_ready ? "ready" : "degraded",
       scale_task_started ? "started" : "ERROR",
       network_task_started ? "started" : "ERROR",
-      configuration_task_started ? "started" : "ERROR");
+      configuration_task_started ? "started" : "ERROR",
+      backend_task_started ? "started" : "ERROR");
 }
 
 void Application::loop() {

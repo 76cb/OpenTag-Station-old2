@@ -1,16 +1,19 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
 #include <lvgl.h>
 
 #include "application/configuration_worker.hpp"
+#include "application/backend_worker.hpp"
 #include "config/configuration_service.hpp"
 #include "diagnostics/system_diagnostics.hpp"
 #include "hardware/display/wt32_display.hpp"
 #include "network/wifi_service.hpp"
 #include "services/first_run_setup.hpp"
+#include "services/station_workflow.hpp"
 
 namespace opentag::ui {
 
@@ -22,13 +25,17 @@ class UiService {
       config::ConfigurationService& configuration,
       services::FirstRunSetup& first_run_setup,
       network::WifiService& network,
-      application::ConfigurationWorker& configuration_worker)
+      application::ConfigurationWorker& configuration_worker,
+      services::StationWorkflow& workflow,
+      application::BackendWorker& backend_worker)
       : display_(display),
         diagnostics_(diagnostics),
         configuration_(configuration),
         first_run_setup_(first_run_setup),
         network_(network),
-        configuration_worker_(configuration_worker) {}
+        configuration_worker_(configuration_worker),
+        workflow_(workflow),
+        backend_worker_(backend_worker) {}
 
   bool initialize();
   void run_once(std::uint32_t now_ms);
@@ -56,11 +63,17 @@ class UiService {
   static void setup_network_callback(lv_event_t* event);
   static void setup_textarea_callback(lv_event_t* event);
   static void setup_keyboard_callback(lv_event_t* event);
+  static void diagnostics_toggle_callback(lv_event_t* event);
+  static void toolhead_callback(lv_event_t* event);
+  static void assignment_confirmation_callback(lv_event_t* event);
 
   bool allocate_buffers();
+  void build_workflow_screen();
   void build_diagnostics_screen();
   void build_setup_screen();
   void build_current_screen();
+  void refresh_current(std::uint32_t now_ms);
+  void refresh_workflow();
   void refresh_diagnostics(std::uint32_t now_ms);
   void refresh_setup();
   lv_obj_t* create_setup_textarea(
@@ -77,6 +90,8 @@ class UiService {
   services::FirstRunSetup& first_run_setup_;
   network::WifiService& network_;
   application::ConfigurationWorker& configuration_worker_;
+  services::StationWorkflow& workflow_;
+  application::BackendWorker& backend_worker_;
   lv_color_t* buffer_one_{nullptr};
   lv_color_t* buffer_two_{nullptr};
   std::size_t buffer_pixels_{0};
@@ -84,6 +99,7 @@ class UiService {
   bool initialized_{false};
   bool dimmed_{false};
   bool showing_setup_{false};
+  bool showing_diagnostics_{false};
   std::uint8_t normal_brightness_percent_{80U};
   std::uint32_t dim_after_ms_{dim_after_ms};
   std::uint32_t sleep_after_ms_{sleep_after_ms};
@@ -106,6 +122,16 @@ class UiService {
   lv_obj_t* setup_input_two_{nullptr};
   lv_obj_t* setup_network_dropdown_{nullptr};
   lv_obj_t* setup_keyboard_{nullptr};
+  lv_obj_t* workflow_material_label_{nullptr};
+  lv_obj_t* workflow_weight_label_{nullptr};
+  lv_obj_t* workflow_identity_label_{nullptr};
+  lv_obj_t* workflow_status_label_{nullptr};
+  std::array<lv_obj_t*, 5> workflow_toolhead_buttons_{};
+  std::string workflow_feedback_;
+  std::string pending_printer_id_;
+  int pending_backend_toolhead_id_{-1};
+  bool pending_replace_confirmation_{false};
+  bool pending_active_override_{false};
 };
 
 }  // namespace opentag::ui

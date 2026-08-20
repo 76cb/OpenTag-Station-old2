@@ -60,9 +60,12 @@ controller; NAU7802 startup/calibration is bounded, missing hardware is retried,
 and snapshots cross into UI diagnostics through atomics. Phase 6 activates the
 network task and a bounded configuration worker. UI callbacks enqueue settings
 commits; only the configuration worker writes the LittleFS document. Network
-status crosses into diagnostics through a locked snapshot. NFC, backend, and
-OTA ownership contracts remain defined but their workers are not started until
-the corresponding subsystem exists.
+status crosses into diagnostics through a locked snapshot. Phase 8 activates a
+bounded backend worker: it owns Spoolman/FilaBridge probing, decoded-spool
+resolution commands, assignment commands, and exact readback verification. UI
+callbacks only enqueue commands and render the coordinator's locked snapshot.
+NFC and OTA ownership contracts remain defined but their workers are not
+started until the corresponding subsystem exists.
 
 The NFC protocol, configurable ESP32 RFAL primitives, and frontend orchestration
 are now implemented behind bounded interfaces. The vendor RFAL binding is
@@ -72,7 +75,7 @@ cannot bypass the wiring guard.
 
 ## Application states
 
-The coordinator will use a typed state machine:
+The application state machine and Phase 8 workflow coordinator use typed state:
 
 ```text
 BOOTING -> IDLE -> TAG_DETECTED -> READING_TAG -> TAG_PARSED
@@ -84,6 +87,9 @@ SPOOL_READY -> RECONCILING -> WRITING_TAG -> SPOOL_READY
 
 Tag presence is independently debounced as `NO_TAG`, `TAG_PRESENT`,
 `TAG_PROCESSED`, `TAG_REMOVED` so one stationary spool does not retrigger reads.
+The workflow snapshot separately models waiting for stable weight, offline
+resolution, no match, explicit multi-match selection, spool readiness, and
+verified assignment so backend failure never erases local tag/scale facts.
 
 ## Domain services
 

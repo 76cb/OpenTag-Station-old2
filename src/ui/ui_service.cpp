@@ -3,7 +3,10 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <string>
 
 #include "boards/wt32_sc01_plus_rev_a.hpp"
 #include "diagnostics/build_info.hpp"
@@ -22,6 +25,20 @@ void format_milli(char* output, std::size_t size, std::int32_t value) {
       static_cast<long long>(absolute / 1000),
       static_cast<long long>(absolute % 1000));
 }
+
+const char* availability_text(services::BackendAvailability availability) {
+  switch (availability) {
+    case services::BackendAvailability::online: return "ONLINE";
+    case services::BackendAvailability::offline: return "OFFLINE";
+    case services::BackendAvailability::unknown: return "WAITING";
+  }
+  return "WAITING";
+}
+
+static const char* replacement_buttons[] = {"Cancel", "Replace", ""};
+static const char* override_buttons[] = {"Cancel", "ADVANCED", ""};
+static const char* override_replacement_buttons[] = {
+    "Cancel", "ADVANCED REPLACE", ""};
 
 }  // namespace
 
@@ -88,7 +105,7 @@ bool UiService::initialize() {
   last_interaction_ms_ = now_ms;
   initialized_ = true;
   diagnostics_.set_ui_task_running(true);
-  refresh_diagnostics(now_ms);
+  refresh_current(now_ms);
   return true;
 }
 
@@ -159,12 +176,91 @@ void UiService::build_current_screen() {
   setup_input_two_ = nullptr;
   setup_network_dropdown_ = nullptr;
   setup_keyboard_ = nullptr;
+  workflow_material_label_ = nullptr;
+  workflow_weight_label_ = nullptr;
+  workflow_identity_label_ = nullptr;
+  workflow_status_label_ = nullptr;
+  workflow_toolhead_buttons_.fill(nullptr);
   if (showing_setup_) {
     build_setup_screen();
     refresh_setup();
-  } else {
+  } else if (showing_diagnostics_) {
     build_diagnostics_screen();
+  } else {
+    build_workflow_screen();
+    refresh_workflow();
   }
+}
+
+void UiService::build_workflow_screen() {
+  auto* screen = lv_scr_act();
+  lv_obj_set_style_bg_color(screen, lv_color_hex(0x101820), 0);
+  lv_obj_set_style_text_color(screen, lv_color_hex(0xE8F1F5), 0);
+
+  auto* title = lv_label_create(screen);
+  lv_label_set_text(title, "OpenTag Station");
+  lv_obj_set_style_text_color(title, lv_color_hex(0x4FD1C5), 0);
+  lv_obj_align(title, LV_ALIGN_TOP_LEFT, 16, 10);
+
+  const auto make_nav = [this, screen](
+                            const char* text,
+                            std::int16_t x,
+                            lv_event_cb_t callback) {
+    auto* button = lv_btn_create(screen);
+    lv_obj_set_size(button, 86, 32);
+    lv_obj_align(button, LV_ALIGN_TOP_RIGHT, x, 6);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, this);
+    auto* label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+  };
+  make_nav("Setup", -12, setup_toggle_callback);
+  make_nav("Details", -104, diagnostics_toggle_callback);
+
+  workflow_material_label_ = lv_label_create(screen);
+  lv_obj_set_width(workflow_material_label_, 285);
+  lv_obj_set_style_text_color(
+      workflow_material_label_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(workflow_material_label_, LV_ALIGN_TOP_LEFT, 16, 50);
+
+  workflow_weight_label_ = lv_label_create(screen);
+  lv_obj_set_width(workflow_weight_label_, 150);
+  lv_obj_set_style_text_align(
+      workflow_weight_label_, LV_TEXT_ALIGN_RIGHT, 0);
+  lv_obj_set_style_text_color(
+      workflow_weight_label_, lv_color_hex(0x4FD1C5), 0);
+  lv_obj_align(workflow_weight_label_, LV_ALIGN_TOP_RIGHT, -16, 50);
+
+  workflow_identity_label_ = lv_label_create(screen);
+  lv_obj_set_width(workflow_identity_label_, 448);
+  lv_obj_set_style_text_color(
+      workflow_identity_label_, lv_color_hex(0xAFC5CF), 0);
+  lv_obj_align(workflow_identity_label_, LV_ALIGN_TOP_LEFT, 16, 96);
+
+  static constexpr std::array<std::int16_t, 5> x_positions{
+      18, 126, 234, 72, 180};
+  static constexpr std::array<std::int16_t, 5> y_positions{
+      132, 132, 132, 194, 194};
+  for (std::size_t index = 0U; index < workflow_toolhead_buttons_.size(); ++index) {
+    auto* button = lv_btn_create(screen);
+    workflow_toolhead_buttons_[index] = button;
+    lv_obj_set_size(button, 96, 52);
+    lv_obj_align(
+        button, LV_ALIGN_TOP_LEFT, x_positions[index], y_positions[index]);
+    lv_obj_add_event_cb(button, toolhead_callback, LV_EVENT_CLICKED, this);
+    auto* label = lv_label_create(button);
+    const auto normalized = domain::Toolhead::from_zero_based_backend(
+        {}, static_cast<int>(index));
+    lv_label_set_text_fmt(label, "%s\n--", normalized.display_name.c_str());
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(label);
+  }
+
+  workflow_status_label_ = lv_label_create(screen);
+  lv_obj_set_width(workflow_status_label_, 170);
+  lv_obj_set_style_text_color(
+      workflow_status_label_, lv_color_hex(0xF6C85F), 0);
+  lv_obj_align(workflow_status_label_, LV_ALIGN_TOP_RIGHT, -12, 132);
 }
 
 void UiService::build_diagnostics_screen() {
@@ -229,6 +325,15 @@ void UiService::build_diagnostics_screen() {
   auto* setup_label = lv_label_create(setup_button);
   lv_label_set_text(setup_label, "Setup");
   lv_obj_center(setup_label);
+
+  auto* main_button = lv_btn_create(screen);
+  lv_obj_set_size(main_button, 92, 38);
+  lv_obj_align(main_button, LV_ALIGN_BOTTOM_RIGHT, -222, -16);
+  lv_obj_add_event_cb(
+      main_button, diagnostics_toggle_callback, LV_EVENT_CLICKED, this);
+  auto* main_label = lv_label_create(main_button);
+  lv_label_set_text(main_label, "Main");
+  lv_obj_center(main_label);
 }
 
 lv_obj_t* UiService::create_setup_textarea(
@@ -329,7 +434,7 @@ void UiService::build_setup_screen() {
     return button;
   };
   make_button("Back", 18, setup_back_callback);
-  make_button("Diagnostics", 190, setup_toggle_callback);
+  make_button("Main", 190, setup_toggle_callback);
   make_button(
       step == services::SetupStep::ready ? "Finish" : "Next",
       362,
@@ -395,8 +500,9 @@ void UiService::setup_next_callback(lv_event_t* event) {
   }
   if (step == services::SetupStep::ready) {
     self->showing_setup_ = false;
+    self->showing_diagnostics_ = false;
     self->build_current_screen();
-    self->refresh_diagnostics(millis());
+    self->refresh_current(millis());
     return;
   }
   const auto advanced = self->first_run_setup_.next();
@@ -409,9 +515,123 @@ void UiService::setup_next_callback(lv_event_t* event) {
 void UiService::setup_toggle_callback(lv_event_t* event) {
   auto* self = static_cast<UiService*>(lv_event_get_user_data(event));
   self->showing_setup_ = !self->showing_setup_;
+  self->showing_diagnostics_ = false;
   self->setup_feedback_.clear();
   self->build_current_screen();
-  if (!self->showing_setup_) self->refresh_diagnostics(millis());
+  if (!self->showing_setup_) self->refresh_current(millis());
+}
+
+void UiService::diagnostics_toggle_callback(lv_event_t* event) {
+  auto* self = static_cast<UiService*>(lv_event_get_user_data(event));
+  self->showing_setup_ = false;
+  self->showing_diagnostics_ = !self->showing_diagnostics_;
+  self->build_current_screen();
+  self->refresh_current(millis());
+}
+
+void UiService::toolhead_callback(lv_event_t* event) {
+  auto* self = static_cast<UiService*>(lv_event_get_user_data(event));
+  auto* target = static_cast<lv_obj_t*>(lv_event_get_target(event));
+  const auto selected = std::find(
+      self->workflow_toolhead_buttons_.begin(),
+      self->workflow_toolhead_buttons_.end(),
+      target);
+  if (selected == self->workflow_toolhead_buttons_.end()) return;
+  const auto backend_id = static_cast<int>(
+      std::distance(self->workflow_toolhead_buttons_.begin(), selected));
+  const auto configured = self->configuration_.snapshot();
+  const auto state = self->workflow_.snapshot();
+  const auto printer = std::find_if(
+      state.printers.begin(), state.printers.end(), [&](const auto& candidate) {
+        return candidate.id == configured.filabridge.selected_printer_id;
+      });
+  if (!state.spool.has_value() || printer == state.printers.end()) {
+    self->workflow_feedback_ = "Assignment unavailable";
+    self->refresh_workflow();
+    return;
+  }
+  const auto toolhead = std::find_if(
+      printer->toolheads.begin(), printer->toolheads.end(),
+      [&](const auto& candidate) { return candidate.backend_id == backend_id; });
+  if (toolhead == printer->toolheads.end()) return;
+  const bool occupied = toolhead->assigned_spool.has_value() &&
+      *toolhead->assigned_spool != state.spool->id;
+  const bool active = domain::is_active_print_state(printer->state);
+  const bool state_unverified =
+      printer->state == domain::PrinterState::unknown ||
+      printer->state == domain::PrinterState::offline ||
+      printer->state == domain::PrinterState::not_configured;
+  self->pending_printer_id_ = printer->id;
+  self->pending_backend_toolhead_id_ = backend_id;
+  self->pending_replace_confirmation_ = occupied;
+  self->pending_active_override_ = active || state_unverified;
+
+  if (!occupied && !active && !state_unverified) {
+    const bool queued = self->backend_worker_.submit_assignment(
+        printer->id, backend_id, false, false);
+    self->workflow_feedback_ = queued ? "Assignment queued for verification"
+                                      : "Backend command queue is full";
+    self->refresh_workflow();
+    return;
+  }
+
+  const char* title = active
+                          ? "ACTIVE PRINT"
+                          : state_unverified ? "PRINTER STATE UNVERIFIED"
+                                             : "TOOLHEAD OCCUPIED";
+  std::string message;
+  const char** buttons = replacement_buttons;
+  if ((active || state_unverified) && occupied) {
+    message = active ? "This printer is actively printing and T"
+                     : "This printer state cannot be verified and T";
+    message +=
+        toolhead->display_name + " contains spool #" +
+        std::to_string(*toolhead->assigned_spool) +
+        ". Replacing it may corrupt consumption accounting.";
+    buttons = override_replacement_buttons;
+  } else if (active || state_unverified) {
+    message = active
+                  ? "This printer is actively printing. Mapping T"
+                  : "This printer state cannot be verified. Mapping T";
+    message +=
+        toolhead->display_name +
+        " may corrupt consumption accounting.";
+    buttons = override_buttons;
+  } else {
+    message = toolhead->display_name + " currently contains spool #" +
+        std::to_string(*toolhead->assigned_spool) +
+        ". Replace it with spool #" + std::to_string(state.spool->id) + "?";
+  }
+  auto* message_box = lv_msgbox_create(
+      nullptr, title, message.c_str(), buttons, false);
+  lv_obj_add_event_cb(
+      message_box,
+      assignment_confirmation_callback,
+      LV_EVENT_VALUE_CHANGED,
+      self);
+  lv_obj_center(message_box);
+}
+
+void UiService::assignment_confirmation_callback(lv_event_t* event) {
+  auto* self = static_cast<UiService*>(lv_event_get_user_data(event));
+  auto* message_box = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
+  const char* action = lv_msgbox_get_active_btn_text(message_box);
+  if (action != nullptr && std::strcmp(action, "Cancel") != 0) {
+    const bool queued = self->backend_worker_.submit_assignment(
+        self->pending_printer_id_,
+        self->pending_backend_toolhead_id_,
+        self->pending_replace_confirmation_,
+        self->pending_active_override_);
+    self->workflow_feedback_ = queued
+                                   ? "Safety override queued for verification"
+                                   : "Backend command queue is full";
+  }
+  self->pending_printer_id_.clear();
+  self->pending_backend_toolhead_id_ = -1;
+  self->pending_replace_confirmation_ = false;
+  self->pending_active_override_ = false;
+  lv_msgbox_close(message_box);
+  self->refresh_workflow();
 }
 
 void UiService::setup_save_callback(lv_event_t* event) {
@@ -512,7 +732,7 @@ void UiService::refresh_setup() {
       body = "FILABRIDGE\nEnter the sargonas/filabridge service URL. Temporary backend outages do not block setup.";
       break;
     case services::SetupStep::printer_selection:
-      body = "PRINTER SELECTION\nEnter a stable printer ID now or select from live discovery when the adapter phase is installed.";
+      body = "PRINTER SELECTION\nEnter the stable printer ID shown by live FilaBridge discovery.";
       break;
     case services::SetupStep::scale_calibration:
       body = "SCALE CALIBRATION\nTare and known-weight calibration are implemented. Physical calibration awaits the connected load cell.";
@@ -521,7 +741,7 @@ void UiService::refresh_setup() {
       body = "NFC STATUS\nST25R3916B software is guarded. Exact module wiring and RFAL licensing are still required before RF can be enabled.";
       break;
     case services::SetupStep::ready:
-      body = "READY\nFinish to enter diagnostics. Incomplete steps stay available from the Setup button.";
+      body = "READY\nFinish to enter the spool workflow. Incomplete steps stay available from Setup.";
       break;
   }
   lv_label_set_text(setup_body_label_, body);
@@ -566,6 +786,169 @@ void UiService::refresh_setup() {
   }
   if (!setup_feedback_.empty()) status += "\n" + setup_feedback_;
   lv_label_set_text(setup_status_label_, status.c_str());
+}
+
+void UiService::refresh_current(std::uint32_t now_ms) {
+  if (showing_setup_) {
+    refresh_setup();
+  } else if (showing_diagnostics_) {
+    refresh_diagnostics(now_ms);
+  } else {
+    refresh_workflow();
+  }
+}
+
+void UiService::refresh_workflow() {
+  if (showing_setup_ || showing_diagnostics_ ||
+      workflow_material_label_ == nullptr) {
+    return;
+  }
+  const auto state = workflow_.snapshot();
+  const auto configured = configuration_.snapshot();
+
+  if (!state.openprinttag_available) {
+    lv_label_set_text(workflow_material_label_, "PLACE A SPOOL\nWaiting for OpenPrintTag");
+    lv_label_set_text(workflow_weight_label_, "-- g");
+    lv_label_set_text(workflow_identity_label_, "OpenPrintTag --   Spoolman --");
+  } else {
+    const std::string material_name = state.material.material_name.value_or(
+        state.material.material_abbreviation.value_or("OpenPrintTag material"));
+    lv_label_set_text(workflow_material_label_, material_name.c_str());
+    if (state.reconciliation.measured_remaining_grams.has_value()) {
+      lv_label_set_text_fmt(
+          workflow_weight_label_,
+          "%.0f g\nremaining",
+          *state.reconciliation.measured_remaining_grams);
+    } else {
+      lv_label_set_text_fmt(
+          workflow_weight_label_,
+          "%.0f g\nphysical",
+          state.physical_weight.gross_grams);
+    }
+    if (state.spool.has_value()) {
+      lv_label_set_text_fmt(
+          workflow_identity_label_,
+          "Spoolman #%ld     OpenPrintTag OK",
+          static_cast<long>(state.spool->id));
+    } else {
+      lv_label_set_text(workflow_identity_label_, "Spoolman unresolved     OpenPrintTag OK");
+    }
+  }
+
+  const auto printer = std::find_if(
+      state.printers.begin(), state.printers.end(), [&](const auto& candidate) {
+        return candidate.id == configured.filabridge.selected_printer_id;
+      });
+  for (std::size_t index = 0U; index < workflow_toolhead_buttons_.size(); ++index) {
+    auto* button = workflow_toolhead_buttons_[index];
+    if (button == nullptr) continue;
+    std::optional<domain::SpoolId> mapped;
+    bool present = false;
+    auto display_name = domain::Toolhead::from_zero_based_backend(
+        {}, static_cast<int>(index)).display_name;
+    if (printer != state.printers.end()) {
+      const auto toolhead = std::find_if(
+          printer->toolheads.begin(), printer->toolheads.end(),
+          [&](const auto& candidate) {
+            return candidate.backend_id == static_cast<int>(index);
+          });
+      if (toolhead != printer->toolheads.end()) {
+        present = true;
+        mapped = toolhead->assigned_spool;
+        display_name = toolhead->display_name;
+      }
+    }
+    auto* label = lv_obj_get_child(button, 0);
+    if (label != nullptr) {
+      if (mapped.has_value()) {
+        lv_label_set_text_fmt(
+            label,
+            "%s\n#%ld",
+            display_name.c_str(),
+            static_cast<long>(*mapped));
+      } else {
+        lv_label_set_text_fmt(
+            label,
+            "%s\n%s",
+            display_name.c_str(),
+            present ? "EMPTY" : "--");
+      }
+    }
+    const auto profile = std::find_if(
+        configured.toolheads.begin(), configured.toolheads.end(),
+        [&](const auto& candidate) {
+          return candidate.backend_id == static_cast<int>(index);
+        });
+    const bool profile_enabled =
+        profile == configured.toolheads.end() || profile->enabled;
+    const bool enabled = state.spool.has_value() && present &&
+        state.filabridge == services::BackendAvailability::online &&
+        state.filabridge_assignment_available &&
+        profile_enabled && backend_worker_.pending() == 0U;
+    if (enabled) {
+      lv_obj_clear_state(button, LV_STATE_DISABLED);
+    } else {
+      lv_obj_add_state(button, LV_STATE_DISABLED);
+    }
+  }
+
+  std::string status;
+  switch (state.stage) {
+    case services::WorkflowStage::awaiting_spool:
+      status = "PLACE SPOOL";
+      break;
+    case services::WorkflowStage::waiting_for_stable_weight:
+      status = "Stabilizing scale...";
+      break;
+    case services::WorkflowStage::resolving_spool:
+      status = "Resolving in Spoolman...";
+      break;
+    case services::WorkflowStage::spool_resolution_unavailable:
+      status = "SPOOLMAN OFFLINE\nDatabase operations unavailable";
+      break;
+    case services::WorkflowStage::spool_not_found:
+      status = "NO MATCH\nCreate or link explicitly";
+      break;
+    case services::WorkflowStage::spool_selection_required:
+      status = "MULTIPLE MATCHES\nManual selection required";
+      break;
+    case services::WorkflowStage::spool_ready:
+      status = "Select T1-T5";
+      break;
+    case services::WorkflowStage::assignment_complete:
+      status = "ASSIGNMENT VERIFIED";
+      break;
+  }
+  if (state.filabridge == services::BackendAvailability::offline) {
+    status = "FILABRIDGE OFFLINE\nAssignment unavailable";
+  } else if (state.filabridge == services::BackendAvailability::online &&
+             !state.filabridge_assignment_available) {
+    status = "FILABRIDGE READ ONLY\nMapping capability unavailable";
+  } else if (state.assignment_error.has_value()) {
+    status = "ASSIGNMENT NOT VERIFIED\n" + state.assignment_error->message;
+  } else if (state.last_assignment.has_value() &&
+             !state.last_assignment->verified()) {
+    switch (state.last_assignment->outcome) {
+      case services::AssignmentOutcome::active_print_override_required:
+        status = "ACTIVE PRINT\nAdvanced override required";
+        break;
+      case services::AssignmentOutcome::printer_state_override_required:
+        status = "PRINTER STATE UNVERIFIED\nAdvanced override required";
+        break;
+      default:
+        status = "TOOLHEAD OCCUPIED\nReplacement confirmation required";
+        break;
+    }
+  } else if (!state.compatibility_advisories.empty()) {
+    status += "\nADVISORY: " + state.compatibility_advisories.front().title;
+  } else if (!workflow_feedback_.empty()) {
+    status += "\n" + workflow_feedback_;
+  }
+  status += "\n\nSpoolman ";
+  status += availability_text(state.spoolman);
+  status += "\nFilaBridge ";
+  status += availability_text(state.filabridge);
+  lv_label_set_text(workflow_status_label_, status.c_str());
 }
 
 void UiService::refresh_diagnostics(std::uint32_t now_ms) {
@@ -656,7 +1039,7 @@ void UiService::run_once(std::uint32_t now_ms) {
   }
 
   if (static_cast<std::uint32_t>(now_ms - last_refresh_ms_) >= refresh_interval_ms) {
-    refresh_diagnostics(now_ms);
+    refresh_current(now_ms);
     last_refresh_ms_ = now_ms;
   }
 

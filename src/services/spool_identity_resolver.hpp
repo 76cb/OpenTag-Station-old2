@@ -47,7 +47,14 @@ struct SpoolResolution {
     const nfc::openprinttag::MaterialRecord& material,
     const nfc::nfcv::Uid& uid);
 
-class SpoolIdentityResolver final {
+class ISpoolIdentityResolver {
+ public:
+  virtual ~ISpoolIdentityResolver() = default;
+  [[nodiscard]] virtual core::Result<SpoolResolution> resolve(
+      const domain::SpoolIdentity& identity) = 0;
+};
+
+class SpoolIdentityResolver final : public ISpoolIdentityResolver {
  public:
   SpoolIdentityResolver(
       integrations::ISpoolInventory& inventory,
@@ -55,8 +62,11 @@ class SpoolIdentityResolver final {
       config::SpoolmanSettings settings)
       : inventory_(inventory), mappings_(mappings), settings_(std::move(settings)) {}
 
+  void configure(config::SpoolmanSettings settings) {
+    settings_ = std::move(settings);
+  }
   [[nodiscard]] core::Result<SpoolResolution> resolve(
-      const domain::SpoolIdentity& identity);
+      const domain::SpoolIdentity& identity) override;
   [[nodiscard]] core::Result<void> confirm(
       const domain::SpoolIdentity& identity,
       domain::SpoolId spool_id);

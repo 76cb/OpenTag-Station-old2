@@ -14,7 +14,7 @@ no PN532 implementation or fallback.
 ## Project status
 
 The repository contains the Phase 0 research baseline and implemented,
-compiled software through Phase 7:
+compiled software through Phase 8:
 
 - pinned PlatformIO, ESP32, LVGL, display, scale, and JSON dependencies;
 - A/B OTA partition layout;
@@ -62,22 +62,35 @@ compiled software through Phase 7:
 - deterministic spool identity resolution through configured instance UUID,
   confirmed cache, NFC UID, GTIN/package/material identity, and metadata, with
   explicit ambiguous/conflict results and persistent conflict-checked mappings;
-- 69 native tests covering the domain foundation, official OpenPrintTag
+- a bounded FilaBridge adapter against the revalidated `sargonas/filabridge`
+  v1.2.2/current-main contract, with stable printer IDs, normalized live state,
+  complete zero-based toolhead maps, version/capability guards, and map/unmap;
+- a transaction service that revalidates live printer/toolhead state, blocks
+  casual active-print changes, requires occupied-toolhead confirmation, performs
+  one mutation, and only reports success after an exact mapping readback;
+- a host-testable decoded-tag → stable-weight → deterministic Spoolman match →
+  reconciliation → T1–T5 → verified assignment coordinator that retains local
+  tag/scale data through backend outages and never queues offline assignments;
+- a bounded backend owner task and a Prusa XL-oriented touchscreen workflow with
+  live T1–T5 mappings, explicit replacement/advanced-print warnings, backend
+  degradation, and local material/toolhead advisories;
+- 97 native tests covering the domain foundation, official OpenPrintTag
   fixtures and malformed inputs, NFC-V safety, frontend recovery, and scale
   processing/fault behavior, configuration transactions/migrations/recovery,
   setup navigation, URL policy, reconnect backoff, Spoolman contracts, and
-  deterministic identity resolution.
+  deterministic identity resolution, FilaBridge contracts, assignment safety,
+  material advisories, and the full host workflow.
 
-The Phase 1–7 software sources and WT32 firmware image compile, and the host
+The Phase 1–8 software sources and WT32 firmware image compile, and the host
 tests pass.
 Display, touch, backlight, storage, and PSRAM behavior still require execution
 on the actual board, so Phase 1 is not hardware-verified. NFC cannot be connected
 to a real frontend until the exact module/wiring and RFAL distribution gates are
 resolved. Scale hardware behavior and physical calibration are not verified.
 Wi-Fi and transport behavior still require physical/on-network validation.
-FilaBridge, the production workflow/web UI, and OTA installation are not yet
-implemented. Spoolman behavior still requires validation against a live pinned
-instance before release signoff.
+The local browser UI/API and OTA installation are not yet implemented. Spoolman
+and FilaBridge behavior still require validation against live pinned instances,
+and the five-toolhead flow requires physical execution before release signoff.
 
 ## Responsibilities
 
@@ -166,17 +179,18 @@ both application slots.
 - The ST25R3916B module, antenna, and WT32 pin assignment remain unresolved.
 - NFC-V and OpenPrintTag behavior is host-unit-tested but has not been exercised
   through RFAL or on a physical tag.
-- Spoolman and FilaBridge contracts were source-inspected, not tested against
-  running instances.
+- Spoolman and FilaBridge contracts were source-inspected and host-fixture
+  tested, not tested against running instances.
 - The scale subsystem is compiled and host-tested but the NAU7802/load cell,
   calibration accuracy, repeatability, and persistence remain unverified on the
   physical station.
 - Phase 6 configuration and networking compile and their platform-independent
   policy is host-tested, but Wi-Fi association, DHCP/DNS/mDNS/NTP, HTTP, and
   CA-verified HTTPS remain unverified on the physical station and target LAN.
-- The Spoolman adapter and identity resolver are host-tested but not yet tested
-  against a live pinned server; FilaBridge, the production touchscreen
-  workflow/web UI, and OTA installation remain incomplete.
+- The Spoolman/FilaBridge adapters and the touchscreen orchestration are
+  host-tested but not yet tested against live pinned servers or the physical
+  five-toolhead station. The local browser UI/API and OTA installation remain
+  incomplete.
 
 ## Documentation
 

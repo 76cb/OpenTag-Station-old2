@@ -10,7 +10,7 @@ interoperability claims.
 |---|---|---|---|
 | OpenPrintTag | [`e0dab1a`](https://github.com/prusa3d/OpenPrintTag/commit/e0dab1ae16838d2c342e7cfc509455441b7d8eba), 2026-07-02 | Rechecked 2026-08-20; implemented and host-tested against official fixtures; physical tag pending | MIME record, regions, field maps, transaction rules |
 | Spoolman | v0.26.1 / current `master` [`8d9eb73`](https://github.com/Donkie/Spoolman/commit/8d9eb7395da9553bdbf14b21231afe4e153f0a79), 2026-08-20 | Source contract revalidated and host fixtures pass; no live instance tested | `integrations/spoolman` only |
-| FilaBridge | latest tag v1.2.2; main [`f35cde8`](https://github.com/sargonas/filabridge/commit/f35cde87505e7a617307527b8e8431dd2dc65f62), 2026-08-11 | Correct maintained fork inspected, no live instance tested | `integrations/filabridge` only |
+| FilaBridge | latest tag v1.2.2; main [`f35cde8`](https://github.com/sargonas/filabridge/commit/f35cde87505e7a617307527b8e8431dd2dc65f62), 2026-08-11 | Correct maintained repository revalidated; adapter and host contract fixtures pass; no live instance tested | `integrations/filabridge` only |
 | SpoolmanScale | [`ea0515a`](https://github.com/Niko11111/SpoolmanScale/commit/ea0515ad92ec2fcb65af8c5f0e2bc1a4d01d305b), 2026-08-16 | Hardware facts inspected only | No code/architecture dependency |
 
 OpenPrintTag intentionally avoids an explicit format version. Compatibility is
@@ -67,5 +67,9 @@ production enable flag remains false.
 - printer state for remapping warnings;
 - optional WebSocket status.
 
-An unknown upstream version is reported as untested, not automatically rejected.
-Individual features are enabled only by successful capability probes.
+An unknown upstream version is reported as untested rather than disconnected.
+Read capabilities remain available when their concrete probes succeed; mapping
+writes remain guarded unless the response contract and an explicitly supported
+runtime line both pass. Current-main development builds report `dev`, so that
+compatibility lane is source-pinned to the commit recorded above and is not a
+formal release-support claim.

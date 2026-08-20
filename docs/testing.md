@@ -2,7 +2,7 @@
 
 ## Current checks
 
-The native suite currently validates 69 host-only cases across eight suites:
+The native suite currently validates 97 host-only cases across twelve suites:
 
 - zero-based backend to one-based human toolhead translation;
 - stable-weight gating and discrepancy confirmation;
@@ -42,6 +42,18 @@ The native suite currently validates 69 host-only cases across eight suites:
 - deterministic instance UUID/cache/NFC UID/GTIN/package/material/metadata
   resolution, duplicate and ambiguous-match handling, UUID/UID normalization,
   plus schema-3 mapping migration, persistence, and conflict rejection.
+- FilaBridge health/version guards, stable IDs, strict complete mapping shapes,
+  current printer state, T1–T5 normalization, exact assignment/unassignment
+  payloads, and non-retried conflict handling;
+- occupied-toolhead, active-print, and unverified-printer-state safety policy,
+  read-only unknown-version handling, disabled-profile enforcement,
+  idempotence, exact post-write comparison, unassignment verification, and
+  stale target rejection;
+- abrasive/nozzle, temperature, diameter, flexible/support, and disabled-profile
+  compatibility advisories;
+- the decoded OpenPrintTag → stable scale → Spoolman resolution → reconciliation
+  → five-toolhead discovery → exact verified assignment slice, including
+  ambiguous identity and independent backend-outage behavior.
 
 Run:
 
@@ -52,9 +64,11 @@ Run:
 
 The firmware build proves compilation of the display, touch, LVGL, storage,
 diagnostics, OpenPrintTag, NFC-V, ST25R3916B service, NAU7802/scale task,
-configuration/setup, Wi-Fi owner, HTTP(S) transport, Spoolman adapter, and
-identity resolver paths. It does not prove their physical behavior, or any
-RFAL/frontend, scale accuracy, target-LAN/live-backend, or OTA behavior.
+configuration/setup, Wi-Fi owner, HTTP(S) transport, both backend adapters,
+identity resolver, backend worker, safe assignment transaction, workflow
+coordinator, material advisories, and Prusa XL touchscreen paths. It does not
+prove their physical behavior, or any RFAL/frontend, scale accuracy,
+target-LAN/live-backend, or OTA behavior.
 
 ## Host unit tests
 
