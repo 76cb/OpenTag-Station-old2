@@ -14,7 +14,7 @@ no PN532 implementation or fallback.
 ## Project status
 
 The repository contains the Phase 0 research baseline and implemented,
-compiled software through Phase 8:
+host-tested, firmware-compiled software through Phase 9:
 
 - pinned PlatformIO, ESP32, LVGL, display, scale, and JSON dependencies;
 - A/B OTA partition layout;
@@ -43,12 +43,14 @@ compiled software through Phase 8:
 - a bounded NAU7802 driver on the second I2C controller, a dedicated retrying
   scale task, moving-average/stability/creep/overload processing, tare and
   signed reference calibration, and CRC-protected schema-versioned NVS
-  persistence;
+  persistence, with the actual YZC-133 5 kg variant as the default persistent
+  hardware profile and the YZC-133 2 kg variant retained as a supported profile;
 - strict gross/empty/net weight semantics, documented empty-weight source
   priority, and normal/warning/confirmation reconciliation bands;
 - one schema-versioned configuration service with additive migration,
   unknown-field preservation, validated/redacted export and import, atomic
-  LittleFS staging, backup recovery, and legacy scale-calibration migration;
+  LittleFS staging, backup recovery, legacy 2 kg calibration inference, and a
+  mutex-protected revision used for compare-and-swap updates;
 - an eight-step on-device first-run flow that remains navigable while Wi-Fi or
   either backend is unavailable, with flash writes delegated to a bounded
   configuration worker rather than the LVGL owner;
@@ -74,23 +76,39 @@ compiled software through Phase 8:
 - a bounded backend owner task and a Prusa XL-oriented touchscreen workflow with
   live T1–T5 mappings, explicit replacement/advanced-print warnings, backend
   degradation, and local material/toolhead advisories;
-- 97 native tests covering the domain foundation, official OpenPrintTag
+- a bounded embedded browser client, WebSocket live-update channel, and
+  transport-neutral 23-route `/api/v1` surface for status, configuration,
+  diagnostics, logs, scale, NFC, spool, printers/toolheads, controlled device
+  actions, operation status, and the Phase 10 update boundary;
+- asynchronous mutation receipts backed by a central operation registry and
+  bounded configuration, scale, backend, and device-control owner queues;
+- typed, credential-redacted configuration reads and compare-and-swap partial
+  writes, with an initial local API bearer token provisioned from the physical
+  touchscreen and browser credentials retained only in memory for the current
+  tab; and
+- native host suites covering the domain foundation, official OpenPrintTag
   fixtures and malformed inputs, NFC-V safety, frontend recovery, and scale
   processing/fault behavior, configuration transactions/migrations/recovery,
   setup navigation, URL policy, reconnect backoff, Spoolman contracts, and
   deterministic identity resolution, FilaBridge contracts, assignment safety,
-  material advisories, and the full host workflow.
+  material advisories, the full host workflow, and the local web/API boundary.
 
-The Phase 1–8 software sources and WT32 firmware image compile, and the host
+The Phase 1–9 software sources and WT32 firmware image compile, and the host
 tests pass.
 Display, touch, backlight, storage, and PSRAM behavior still require execution
 on the actual board, so Phase 1 is not hardware-verified. NFC cannot be connected
 to a real frontend until the exact module/wiring and RFAL distribution gates are
-resolved. Scale hardware behavior and physical calibration are not verified.
+resolved; the Phase 9 firmware and API report NFC explicitly unavailable rather
+than pretending a reader exists. Scale hardware behavior and physical
+calibration are not verified.
 Wi-Fi and transport behavior still require physical/on-network validation.
-The local browser UI/API and OTA installation are not yet implemented. Spoolman
-and FilaBridge behavior still require validation against live pinned instances,
-and the five-toolhead flow requires physical execution before release signoff.
+Portable API routing, parsing, patching, and bounded ledgers are host-tested;
+the embedded browser, production API context, HTTP/WebSocket transport, and
+device-control integration are firmware-compiled but not browser/LAN-tested.
+Spoolman and FilaBridge behavior still require validation against live pinned
+instances, and the five-toolhead flow requires physical execution before
+release signoff. `/api/v1/update` is a read-only Phase 10 placeholder; OTA image
+installation and A/B switching are not implemented.
 
 ## Responsibilities
 
@@ -102,14 +120,16 @@ and the five-toolhead flow requires physical execution before release signoff.
 | OpenPrintTag | Portable identity, material/container metadata, portable usage data |
 | OpenTag Station | Orchestration, safe reconciliation, interaction, diagnostics, OTA |
 
-The UI and local `/api/v1` surface will call domain services. They will never
-call Spoolman or FilaBridge HTTP endpoints directly.
+The touchscreen UI and local `/api/v1` surface call the same application
+services and bounded owner queues. Neither calls Spoolman or FilaBridge HTTP
+endpoints directly.
 
 ## Hardware baseline
 
 - WT32-SC01 Plus: ESP32-S3, 480 × 320 ST7796 display, FT6336U-compatible touch,
   16 MB flash, PSRAM.
-- NAU7802 and YZC-133 beam load cell, initially 2 kg.
+- NAU7802 and YZC-133 5 kg beam load cell as the actual/default profile; the
+  YZC-133 2 kg profile remains supported.
 - ST25R3916B over SPI, using ST RFAL and NFC-V/ISO15693 first.
 
 The ST25R3916B is the product's only reader architecture because it provides the
@@ -164,11 +184,12 @@ the inactive slot, verify hardware/size/SHA-256 from a manifest, boot it as
 pending, and mark it valid only after core local health checks. Network backends
 will not be required for validity. See [OTA architecture](docs/ota.md).
 
-OTA installation is architecture-only in this milestone. Until the installer
-exists, recovery uses the same USB/PlatformIO flash path as first installation.
-The planned recovery ladder is local browser upload, USB/WebSerial artifacts,
-then bootloader serial flashing; configuration and calibration remain outside
-both application slots.
+Phase 9 exposes only the read-only `/api/v1/update` status placeholder. It does
+not accept an image or manifest, write an OTA partition, select an A/B slot, or
+perform rollback. Until the Phase 10 installer exists, recovery uses the same
+USB/PlatformIO flash path as first installation. The planned recovery ladder is
+local browser upload, USB/WebSerial artifacts, then bootloader serial flashing;
+configuration and calibration remain outside both application slots.
 
 ## Known limitations
 
@@ -183,14 +204,22 @@ both application slots.
   tested, not tested against running instances.
 - The scale subsystem is compiled and host-tested but the NAU7802/load cell,
   calibration accuracy, repeatability, and persistence remain unverified on the
-  physical station.
+  physical station. The software defaults to the actual 5 kg profile and retains
+  backward-compatible 2 kg support; neither profile is physically validated.
 - Phase 6 configuration and networking compile and their platform-independent
   policy is host-tested, but Wi-Fi association, DHCP/DNS/mDNS/NTP, HTTP, and
   CA-verified HTTPS remain unverified on the physical station and target LAN.
 - The Spoolman/FilaBridge adapters and the touchscreen orchestration are
   host-tested but not yet tested against live pinned servers or the physical
-  five-toolhead station. The local browser UI/API and OTA installation remain
-  incomplete.
+  five-toolhead station.
+- Phase 9's portable 23-route API policy is host-tested. The browser UI,
+  production context, WebSocket reconnect/live-refresh path, bearer-token flow,
+  controlled reboot/reset path, and embedded owner-queue integration are
+  firmware-compiled but remain unverified in a physical browser on the target
+  LAN and hardware.
+- OTA remains a Phase 10 boundary: the Phase 9 GET placeholder reports that it
+  is unavailable, and there is no upload, install, A/B selection, or rollback
+  implementation.
 
 ## Documentation
 
@@ -202,6 +231,7 @@ both application slots.
 - [Spoolman adapter](docs/spoolman.md)
 - [FilaBridge adapter](docs/filabridge.md)
 - [Configuration and migrations](docs/configuration.md)
+- [Local web UI and API](docs/web.md)
 - [OTA and rollback](docs/ota.md)
 - [Testing](docs/testing.md)
 - [Upstream compatibility](docs/UPSTREAM_COMPATIBILITY.md)

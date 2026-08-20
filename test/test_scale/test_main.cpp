@@ -15,6 +15,7 @@ using opentag::core::Result;
 using opentag::services::IScaleAdc;
 using opentag::services::IScaleCalibrationStore;
 using opentag::services::ScaleCalibration;
+using opentag::services::ScaleHardwareSettings;
 using opentag::services::ScaleProcessingConfig;
 using opentag::services::ScaleService;
 using opentag::services::ScaleState;
@@ -90,6 +91,11 @@ class FakeStore final : public IScaleCalibrationStore {
     stored = calibration;
     return Result<void>::success();
   }
+
+  Result<void> clear_scale_calibration() override {
+    stored.reset();
+    return Result<void>::success();
+  }
 };
 
 ScaleCalibration calibration(
@@ -129,6 +135,33 @@ void sample(ScaleService& service, FakeAdc& adc, std::int32_t raw, std::uint32_t
 void setUp() {}
 void tearDown() {}
 
+void test_hardware_profile_defaults_to_yzc133_5kg_and_validates_bounds() {
+  ScaleHardwareSettings settings;
+  TEST_ASSERT_EQUAL_STRING("YZC-133", settings.load_cell_model.c_str());
+  TEST_ASSERT_FLOAT_WITHIN(0.01F, 5000.0F, settings.rated_capacity_grams);
+  TEST_ASSERT_FLOAT_WITHIN(0.001F, 1.10F, settings.overload_ratio);
+  TEST_ASSERT_TRUE(settings.validate().ok());
+
+  ScaleCalibration calibration_defaults;
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.01F, 5000.0F, calibration_defaults.load_cell_capacity_grams);
+
+  settings.load_cell_model = "unsupported";
+  TEST_ASSERT_FALSE(settings.validate().ok());
+  settings = {};
+  settings.rated_capacity_grams = 0.0F;
+  TEST_ASSERT_FALSE(settings.validate().ok());
+  settings.rated_capacity_grams = 2000.0F;
+  TEST_ASSERT_TRUE(settings.validate().ok());
+  settings.rated_capacity_grams = 2000.01F;
+  TEST_ASSERT_FALSE(settings.validate().ok());
+  settings.rated_capacity_grams = 5000.0F;
+  TEST_ASSERT_TRUE(settings.validate().ok());
+  settings = {};
+  settings.overload_ratio = 2.01F;
+  TEST_ASSERT_FALSE(settings.validate().ok());
+}
+
 void test_invalid_calibration_and_processing_configuration_are_rejected() {
   ScaleCalibration invalid;
   TEST_ASSERT_FALSE(invalid.validate().ok());
@@ -157,9 +190,98 @@ void test_initialization_loads_calibration_and_runs_internal_calibration() {
   TEST_ASSERT_EQUAL_UINT(1U, adc.calibration_calls);
   TEST_ASSERT_TRUE(service.status().adc_ready);
   TEST_ASSERT_TRUE(service.status().calibration_loaded);
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.01F, 1000.0F, service.hardware_settings().rated_capacity_grams);
   TEST_ASSERT_EQUAL_INT(
       static_cast<int>(ScaleState::sampling),
       static_cast<int>(service.status().state));
+}
+
+void test_5kg_profile_has_no_hidden_2kg_limit_and_honors_overload_ratio() {
+  FakeAdc adc;
+  FakeStore store;
+  store.stored = calibration(1000.0, 5000.0F);
+  auto processing = test_config();
+  processing.overload_ratio = 1.50F;
+  ScaleService service(adc, store, processing);
+  ScaleHardwareSettings settings;
+  settings.overload_ratio = 1.05F;
+  TEST_ASSERT_TRUE(service.configure_hardware(settings).ok());
+  TEST_ASSERT_TRUE(service.initialize(0U, 1000U).ok());
+
+  sample(service, adc, 3001000, 0U);
+  sample(service, adc, 3001000, 10U);
+  sample(service, adc, 3001000, 20U);
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.1F, 3000.0F, *service.status().sample.gross_grams);
+  TEST_ASSERT_FALSE(service.status().sample.overload);
+
+  sample(service, adc, 5301000, 30U);
+  sample(service, adc, 5301000, 40U);
+  sample(service, adc, 5301000, 50U);
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.1F, 5300.0F, *service.status().sample.gross_grams);
+  TEST_ASSERT_TRUE(service.status().sample.overload);
+}
+
+void test_2kg_profile_remains_supported() {
+  FakeAdc adc;
+  FakeStore store;
+  store.stored = calibration(1000.0, 2000.0F);
+  ScaleService service(adc, store, test_config());
+  ScaleHardwareSettings settings;
+  settings.rated_capacity_grams = 2000.0F;
+  TEST_ASSERT_TRUE(service.configure_hardware(settings).ok());
+  TEST_ASSERT_TRUE(service.initialize(0U, 1000U).ok());
+
+  sample(service, adc, 2001000, 0U);
+  sample(service, adc, 2001000, 10U);
+  sample(service, adc, 2001000, 20U);
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.1F, 2000.0F, *service.status().sample.gross_grams);
+  TEST_ASSERT_FALSE(service.status().sample.overload);
+
+  sample(service, adc, 2301000, 30U);
+  sample(service, adc, 2301000, 40U);
+  sample(service, adc, 2301000, 50U);
+  TEST_ASSERT_TRUE(service.status().sample.overload);
+}
+
+void test_explicit_profile_rejects_stale_calibration_and_late_reconfiguration() {
+  FakeAdc adc;
+  FakeStore store;
+  store.stored = calibration(1000.0, 2000.0F);
+  ScaleService service(adc, store, test_config());
+  ScaleHardwareSettings settings;
+  TEST_ASSERT_TRUE(service.configure_hardware(settings).ok());
+  TEST_ASSERT_TRUE(service.initialize(0U, 1000U).ok());
+  TEST_ASSERT_FALSE(service.status().calibration_loaded);
+  TEST_ASSERT_FALSE(service.calibration().has_value());
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(ScaleState::calibration_required),
+      static_cast<int>(service.status().state));
+  TEST_ASSERT_TRUE(service.status().last_error.has_value());
+  TEST_ASSERT_FALSE(service.configure_hardware(settings).ok());
+}
+
+void test_calibration_capacity_must_match_explicit_profile() {
+  FakeAdc adc;
+  FakeStore store;
+  ScaleService service(adc, store, test_config());
+  ScaleHardwareSettings settings;
+  TEST_ASSERT_TRUE(service.configure_hardware(settings).ok());
+  TEST_ASSERT_TRUE(service.initialize(0U, 1000U).ok());
+
+  sample(service, adc, 1000, 0U);
+  sample(service, adc, 1000, 10U);
+  sample(service, adc, 1000, 20U);
+  TEST_ASSERT_TRUE(service.tare().ok());
+  sample(service, adc, 101000, 30U);
+  sample(service, adc, 101000, 40U);
+  sample(service, adc, 101000, 50U);
+  const auto result = service.calibrate(100.0F, 2000.0F);
+  TEST_ASSERT_FALSE(result.ok());
+  TEST_ASSERT_EQUAL_UINT(0U, store.save_calls);
 }
 
 void test_stable_weight_requires_full_filter_and_duration() {
@@ -352,8 +474,13 @@ void test_slow_stable_drift_sets_creep_warning() {
 
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_hardware_profile_defaults_to_yzc133_5kg_and_validates_bounds);
   RUN_TEST(test_invalid_calibration_and_processing_configuration_are_rejected);
   RUN_TEST(test_initialization_loads_calibration_and_runs_internal_calibration);
+  RUN_TEST(test_5kg_profile_has_no_hidden_2kg_limit_and_honors_overload_ratio);
+  RUN_TEST(test_2kg_profile_remains_supported);
+  RUN_TEST(test_explicit_profile_rejects_stale_calibration_and_late_reconfiguration);
+  RUN_TEST(test_calibration_capacity_must_match_explicit_profile);
   RUN_TEST(test_stable_weight_requires_full_filter_and_duration);
   RUN_TEST(test_noise_prevents_stability_and_tare);
   RUN_TEST(test_tare_and_reference_calibration_persist_and_compute_grams);

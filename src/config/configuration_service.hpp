@@ -45,6 +45,10 @@ struct FilaBridgeSettings {
   std::string ca_certificate_pem;
 };
 
+struct WebSettings {
+  std::string access_token;
+};
+
 struct ToolheadProfile {
   std::int32_t backend_id{0};
   std::string display_name;
@@ -74,6 +78,8 @@ struct Configuration {
   WifiSettings wifi;
   SpoolmanSettings spoolman;
   FilaBridgeSettings filabridge;
+  WebSettings web;
+  services::ScaleHardwareSettings scale_hardware;
   std::optional<services::ScaleCalibration> scale_calibration;
   std::vector<ToolheadProfile> toolheads;
   std::vector<domain::ConfirmedSpoolMapping> spool_identity_mappings;
@@ -100,7 +106,13 @@ struct ConfigurationStatus {
   bool migrated{false};
   bool recovered_from_backup{false};
   std::uint32_t loaded_schema{0U};
+  std::uint64_t revision{0U};
   std::optional<core::Error> last_error;
+};
+
+struct VersionedConfiguration {
+  Configuration configuration;
+  std::uint64_t revision{0U};
 };
 
 class ConfigurationService final : public services::IScaleCalibrationStore,
@@ -116,8 +128,13 @@ class ConfigurationService final : public services::IScaleCalibrationStore,
 
   [[nodiscard]] core::Result<void> initialize();
   [[nodiscard]] Configuration snapshot() const;
+  [[nodiscard]] VersionedConfiguration versioned_snapshot() const;
+  [[nodiscard]] std::uint64_t revision() const;
   [[nodiscard]] ConfigurationStatus status() const;
   [[nodiscard]] core::Result<void> replace(const Configuration& configuration);
+  [[nodiscard]] core::Result<void> replace_if_revision(
+      const Configuration& configuration,
+      std::uint64_t expected_revision);
   [[nodiscard]] core::Result<std::string> export_json(
       bool include_credentials) const;
   [[nodiscard]] core::Result<void> import_json(
@@ -128,6 +145,7 @@ class ConfigurationService final : public services::IScaleCalibrationStore,
   load_scale_calibration() override;
   [[nodiscard]] core::Result<void> save_scale_calibration(
       const services::ScaleCalibration& calibration) override;
+  [[nodiscard]] core::Result<void> clear_scale_calibration() override;
   [[nodiscard]] core::Result<std::vector<domain::ConfirmedSpoolMapping>>
   load_spool_identity_mappings() override;
   [[nodiscard]] core::Result<void> confirm_spool_identity_mapping(
@@ -137,13 +155,15 @@ class ConfigurationService final : public services::IScaleCalibrationStore,
   struct Impl;
 
   [[nodiscard]] core::Result<void> persist_locked(
-      const Configuration& configuration);
+      const Configuration& configuration,
+      bool advance_revision = true);
 
   IConfigurationDocumentStore& document_store_;
   services::IScaleCalibrationStore& legacy_scale_store_;
   mutable std::mutex mutex_;
   Configuration configuration_;
   ConfigurationStatus status_;
+  std::uint64_t revision_{0U};
   std::unique_ptr<Impl> impl_;
 };
 

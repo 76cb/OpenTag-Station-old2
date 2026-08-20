@@ -12,6 +12,10 @@ namespace opentag::platform::storage {
 namespace {
 
 constexpr char scale_calibration_key[] = "scaleCal";
+constexpr char application_preferences_namespace[] = "opentag";
+constexpr char control_preferences_namespace[] = "opentagCtl";
+constexpr char factory_reset_pending_key[] = "resetPending";
+constexpr char filesystem_provisioned_key[] = "fsProvisioned";
 constexpr std::uint32_t scale_calibration_magic = 0x5343414CU;  // SCAL
 constexpr char configuration_path[] = "/configuration.json";
 constexpr char configuration_staging_path[] = "/configuration.new";
@@ -69,11 +73,67 @@ core::Result<std::optional<std::string>> read_document_file(const char* path) {
   return core::Result<std::optional<std::string>>::success(std::move(document));
 }
 
+core::Result<void> remove_configuration_documents() {
+  // Rollback sources are removed before the primary so a partial filesystem
+  // failure retains the primary configuration.
+  constexpr const char* reset_paths[] = {
+      configuration_backup_path,
+      configuration_staging_path,
+      configuration_path,
+  };
+  for (const auto* path : reset_paths) {
+    if (LittleFS.exists(path) && !LittleFS.remove(path)) {
+      return core::Result<void>::failure(
+          storage_error("factory reset could not remove device configuration"));
+    }
+  }
+  return core::Result<void>::success();
+}
+
 }  // namespace
 
 bool StorageService::initialize(std::uint32_t now_ms) {
   boot_started_ms_ = now_ms;
-  status_.nvs_ready = preferences_.begin("opentag", false);
+  const bool application_nvs_ready =
+      preferences_.begin(application_preferences_namespace, false);
+  const bool control_nvs_ready =
+      control_preferences_.begin(control_preferences_namespace, false);
+  status_.nvs_ready = application_nvs_ready && control_nvs_ready;
+  const bool reset_pending =
+      control_nvs_ready &&
+      control_preferences_.getBool(factory_reset_pending_key, false);
+  if (reset_pending) {
+    reset_in_progress_.store(true, std::memory_order_release);
+  }
+
+  status_.filesystem_ready = LittleFS.begin(false);
+  const bool filesystem_was_provisioned =
+      reset_pending ||
+      (control_nvs_ready &&
+       control_preferences_.getBool(filesystem_provisioned_key, false)) ||
+      (application_nvs_ready &&
+       preferences_.getBool(filesystem_provisioned_key, false));
+  if (!status_.filesystem_ready && status_.nvs_ready &&
+      !filesystem_was_provisioned) {
+    // A factory-blank partition needs one initial format. Once provisioned, a
+    // mount failure is surfaced instead of silently destroying recoverable data.
+    status_.filesystem_ready = LittleFS.begin(true);
+  }
+
+  if (reset_pending) {
+    if (!status_.filesystem_ready) return false;
+    const std::lock_guard<std::mutex> lock(preferences_mutex_);
+    const auto removed = remove_configuration_documents();
+    if (!removed.ok() || !preferences_.clear()) return false;
+    // Keep the external reset intent durable until the application namespace is
+    // clear and the no-format guard has been restored.
+    if (!control_preferences_.putBool(filesystem_provisioned_key, true)) return false;
+    if (!control_preferences_.remove(factory_reset_pending_key)) return false;
+    reset_in_progress_.store(false, std::memory_order_release);
+  } else if (status_.filesystem_ready && status_.nvs_ready) {
+    if (!control_preferences_.putBool(filesystem_provisioned_key, true)) return false;
+  }
+
   if (status_.nvs_ready) {
     const bool previous_boot_pending = preferences_.getBool("bootPending", false);
     const auto previous_crash_streak = preferences_.getUChar("crashStreak", 0U);
@@ -91,23 +151,10 @@ bool StorageService::initialize(std::uint32_t now_ms) {
     boot_pending_ = true;
   }
 
-  status_.filesystem_ready = LittleFS.begin(false);
-  const bool filesystem_was_provisioned =
-      status_.nvs_ready && preferences_.getBool("fsProvisioned", false);
-  if (!status_.filesystem_ready && status_.nvs_ready &&
-      !filesystem_was_provisioned) {
-    // A factory-blank partition needs one initial format. Once provisioned, a
-    // mount failure is surfaced instead of silently destroying recoverable data.
-    status_.filesystem_ready = LittleFS.begin(true);
-    if (status_.filesystem_ready && status_.nvs_ready) {
-      preferences_.putBool("fsProvisioned", true);
-    }
-  }
   if (status_.filesystem_ready) {
     status_.filesystem_total_bytes = LittleFS.totalBytes();
     status_.filesystem_used_bytes = LittleFS.usedBytes();
   }
-
   status_.coredump_partition_present =
       esp_partition_find_first(
           ESP_PARTITION_TYPE_DATA,
@@ -124,10 +171,12 @@ void StorageService::poll(std::uint32_t now_ms) {
 }
 
 void StorageService::mark_boot_healthy() {
-  if (!status_.nvs_ready || !boot_pending_) {
+  if (!status_.nvs_ready || !boot_pending_ ||
+      reset_in_progress_.load(std::memory_order_acquire)) {
     return;
   }
   const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  if (reset_in_progress_.load(std::memory_order_acquire)) return;
   preferences_.putBool("bootPending", false);
   preferences_.putUChar("crashStreak", 0U);
   boot_pending_ = false;
@@ -135,11 +184,16 @@ void StorageService::mark_boot_healthy() {
 
 core::Result<std::optional<services::ScaleCalibration>>
 StorageService::load_scale_calibration() {
-  if (!status_.nvs_ready) {
+  if (reset_in_progress_.load(std::memory_order_acquire) ||
+      !status_.nvs_ready) {
     return core::Result<std::optional<services::ScaleCalibration>>::failure(
         storage_error("NVS is unavailable for scale calibration"));
   }
   const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  if (reset_in_progress_.load(std::memory_order_acquire)) {
+    return core::Result<std::optional<services::ScaleCalibration>>::failure(
+        storage_error("factory reset is in progress"));
+  }
   const auto stored_size = preferences_.getBytesLength(scale_calibration_key);
   if (stored_size == 0U) {
     return core::Result<std::optional<services::ScaleCalibration>>::success(std::nullopt);
@@ -179,7 +233,8 @@ core::Result<void> StorageService::save_scale_calibration(
     const services::ScaleCalibration& calibration) {
   const auto valid = calibration.validate();
   if (!valid.ok()) return core::Result<void>::failure(valid.error());
-  if (!status_.nvs_ready) {
+  if (reset_in_progress_.load(std::memory_order_acquire) ||
+      !status_.nvs_ready) {
     return core::Result<void>::failure(
         storage_error("NVS is unavailable for scale calibration"));
   }
@@ -194,6 +249,10 @@ core::Result<void> StorageService::save_scale_calibration(
   stored.checksum = crc32(&stored, offsetof(StoredScaleCalibration, checksum));
 
   const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  if (reset_in_progress_.load(std::memory_order_acquire)) {
+    return core::Result<void>::failure(
+        storage_error("factory reset is in progress"));
+  }
   if (preferences_.putBytes(scale_calibration_key, &stored, sizeof(stored)) !=
       sizeof(stored)) {
     return core::Result<void>::failure(
@@ -202,29 +261,62 @@ core::Result<void> StorageService::save_scale_calibration(
   return core::Result<void>::success();
 }
 
+core::Result<void> StorageService::clear_scale_calibration() {
+  if (reset_in_progress_.load(std::memory_order_acquire) ||
+      !status_.nvs_ready) {
+    return core::Result<void>::failure(
+        storage_error("NVS is unavailable for scale calibration"));
+  }
+
+  const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  if (reset_in_progress_.load(std::memory_order_acquire)) {
+    return core::Result<void>::failure(
+        storage_error("factory reset is in progress"));
+  }
+  if (!preferences_.isKey(scale_calibration_key)) {
+    return core::Result<void>::success();
+  }
+  if (!preferences_.remove(scale_calibration_key)) {
+    return core::Result<void>::failure(
+        storage_error("scale calibration could not be cleared"));
+  }
+  return core::Result<void>::success();
+}
+
 core::Result<std::optional<std::string>>
 StorageService::load_configuration_document() {
-  if (!status_.filesystem_ready) {
+  if (reset_in_progress_.load(std::memory_order_acquire) ||
+      !status_.filesystem_ready) {
     return core::Result<std::optional<std::string>>::failure(
         storage_error("LittleFS is unavailable for configuration"));
   }
   const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  if (reset_in_progress_.load(std::memory_order_acquire)) {
+    return core::Result<std::optional<std::string>>::failure(
+        storage_error("factory reset is in progress"));
+  }
   return read_document_file(configuration_path);
 }
 
 core::Result<std::optional<std::string>>
 StorageService::load_configuration_backup_document() {
-  if (!status_.filesystem_ready) {
+  if (reset_in_progress_.load(std::memory_order_acquire) ||
+      !status_.filesystem_ready) {
     return core::Result<std::optional<std::string>>::failure(
         storage_error("LittleFS is unavailable for configuration backup"));
   }
   const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  if (reset_in_progress_.load(std::memory_order_acquire)) {
+    return core::Result<std::optional<std::string>>::failure(
+        storage_error("factory reset is in progress"));
+  }
   return read_document_file(configuration_backup_path);
 }
 
 core::Result<void> StorageService::save_configuration_document(
     const std::string& document) {
-  if (!status_.filesystem_ready) {
+  if (reset_in_progress_.load(std::memory_order_acquire) ||
+      !status_.filesystem_ready) {
     return core::Result<void>::failure(
         storage_error("LittleFS is unavailable for configuration"));
   }
@@ -234,6 +326,10 @@ core::Result<void> StorageService::save_configuration_document(
   }
 
   const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  if (reset_in_progress_.load(std::memory_order_acquire)) {
+    return core::Result<void>::failure(
+        storage_error("factory reset is in progress"));
+  }
   auto staging = LittleFS.open(configuration_staging_path, FILE_WRITE);
   if (!staging || staging.write(
           reinterpret_cast<const std::uint8_t*>(document.data()),
@@ -269,6 +365,46 @@ core::Result<void> StorageService::save_configuration_document(
     return core::Result<void>::failure(
         storage_error("configuration commit failed"));
   }
+  return core::Result<void>::success();
+}
+
+
+core::Result<void> StorageService::factory_reset_device_data() {
+  bool expected = false;
+  if (!reset_in_progress_.compare_exchange_strong(
+          expected, true, std::memory_order_acq_rel)) {
+    return core::Result<void>::failure(
+        storage_error("factory reset is already in progress"));
+  }
+  if (!status_.nvs_ready || !status_.filesystem_ready) {
+    reset_in_progress_.store(false, std::memory_order_release);
+    return core::Result<void>::failure(
+        storage_error("factory reset requires NVS and LittleFS"));
+  }
+
+  const std::lock_guard<std::mutex> lock(preferences_mutex_);
+  if (!control_preferences_.putBool(factory_reset_pending_key, true)) {
+    reset_in_progress_.store(false, std::memory_order_release);
+    return core::Result<void>::failure(
+        storage_error("factory reset intent could not be persisted"));
+  }
+  const auto removed = remove_configuration_documents();
+  if (!removed.ok()) return removed;
+  if (!preferences_.clear()) {
+    return core::Result<void>::failure(
+        storage_error("factory reset could not clear the OpenTag NVS namespace"));
+  }
+  if (!control_preferences_.putBool(filesystem_provisioned_key, true)) {
+    return core::Result<void>::failure(
+        storage_error("factory reset could not restore the filesystem guard"));
+  }
+  if (!control_preferences_.remove(factory_reset_pending_key)) {
+    return core::Result<void>::failure(
+        storage_error("factory reset intent could not be cleared"));
+  }
+  // Keep reset_in_progress_ true until the scheduled reboot. Every writer
+  // re-checks it after acquiring preferences_mutex_, preventing resurrection
+  // of data between erase completion and restart.
   return core::Result<void>::success();
 }
 

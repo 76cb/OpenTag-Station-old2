@@ -21,6 +21,10 @@ core::Error unstable(const std::string& message) {
   return {core::ErrorCategory::scale_unstable, message, true};
 }
 
+bool capacities_match(float left, float right) {
+  return std::fabs(left - right) <= 0.01F;
+}
+
 }  // namespace
 
 const char* to_string(ScaleState state) {
@@ -33,6 +37,19 @@ const char* to_string(ScaleState state) {
     case ScaleState::fault: return "fault";
   }
   return "unknown";
+}
+
+core::Result<void> ScaleHardwareSettings::validate() const {
+  const bool supported_capacity =
+      rated_capacity_grams == 2000.0F || rated_capacity_grams == 5000.0F;
+  if (load_cell_model != "YZC-133" ||
+      !std::isfinite(rated_capacity_grams) || !supported_capacity ||
+      !std::isfinite(overload_ratio) || overload_ratio <= 1.0F ||
+      overload_ratio > 2.0F) {
+    return core::Result<void>::failure(
+        configuration_error("scale hardware settings are invalid"));
+  }
+  return core::Result<void>::success();
 }
 
 core::Result<void> ScaleCalibration::validate() const {
@@ -70,6 +87,34 @@ ScaleService::ScaleService(
     ScaleProcessingConfig config)
     : adc_(adc), store_(store), config_(config) {}
 
+core::Result<void> ScaleService::configure_hardware(
+    const ScaleHardwareSettings& settings) {
+  const auto valid = settings.validate();
+  if (!valid.ok()) return valid;
+  if (status_.state != ScaleState::uninitialized) {
+    return core::Result<void>::failure(
+        configuration_error("scale hardware settings cannot change after initialization"));
+  }
+  auto processing = config_;
+  processing.overload_ratio = settings.overload_ratio;
+  const auto processing_valid = processing.validate();
+  if (!processing_valid.ok()) return processing_valid;
+  hardware_settings_ = settings;
+  hardware_settings_explicit_ = true;
+  config_ = processing;
+  return core::Result<void>::success();
+}
+
+core::Result<void> ScaleService::reconfigure_hardware(
+    const ScaleHardwareSettings& settings) {
+  status_ = {};
+  calibration_.reset();
+  pending_zero_offset_counts_.reset();
+  reset_filter();
+  hardware_settings_explicit_ = false;
+  return configure_hardware(settings);
+}
+
 void ScaleService::set_error(core::Error error, ScaleState state) {
   status_.last_error = std::move(error);
   status_.state = state;
@@ -85,10 +130,14 @@ core::Result<void> ScaleService::initialize(
   pending_zero_offset_counts_.reset();
   reset_filter();
   const auto config_status = config_.validate();
-  if (!config_status.ok() || operation_timeout_ms == 0U) {
-    const auto error = config_status.ok()
-                           ? configuration_error("scale operation timeout must be non-zero")
-                           : config_status.error();
+  const auto hardware_status = hardware_settings_.validate();
+  if (!config_status.ok() || !hardware_status.ok() || operation_timeout_ms == 0U) {
+    const auto error = !config_status.ok()
+                           ? config_status.error()
+                           : !hardware_status.ok()
+                                 ? hardware_status.error()
+                                 : configuration_error(
+                                       "scale operation timeout must be non-zero");
     set_error(error, ScaleState::fault);
     return core::Result<void>::failure(error);
   }
@@ -99,13 +148,24 @@ core::Result<void> ScaleService::initialize(
     status_.last_error = stored.error();
   } else if (stored.value().has_value()) {
     const auto valid = stored.value()->validate();
-    if (valid.ok()) {
+    const bool capacity_matches = !hardware_settings_explicit_ ||
+        capacities_match(
+            stored.value()->load_cell_capacity_grams,
+            hardware_settings_.rated_capacity_grams);
+    if (valid.ok() && capacity_matches) {
       calibration_ = *stored.value();
+      if (!hardware_settings_explicit_) {
+        hardware_settings_.rated_capacity_grams =
+            calibration_->load_cell_capacity_grams;
+      }
       pending_zero_offset_counts_ = calibration_->zero_offset_counts;
       status_.calibration_loaded = true;
     } else {
       status_.persistence_available = false;
-      status_.last_error = valid.error();
+      status_.last_error = valid.ok()
+                               ? configuration_error(
+                                     "scale calibration capacity does not match hardware settings")
+                               : valid.error();
     }
   }
 
@@ -282,6 +342,11 @@ core::Result<ScaleCalibration> ScaleService::calibrate(
     return core::Result<ScaleCalibration>::failure(
         configuration_error("calibration reference/capacity is invalid"));
   }
+  if (hardware_settings_explicit_ && !capacities_match(
+          load_cell_capacity_grams, hardware_settings_.rated_capacity_grams)) {
+    return core::Result<ScaleCalibration>::failure(configuration_error(
+        "calibration capacity does not match configured scale hardware"));
+  }
   const double delta =
       status_.sample.filtered_raw_counts - *pending_zero_offset_counts_;
   if (std::fabs(delta) < 100.0) {
@@ -297,6 +362,9 @@ core::Result<ScaleCalibration> ScaleService::calibrate(
   if (!valid.ok()) return core::Result<ScaleCalibration>::failure(valid.error());
 
   calibration_ = proposed;
+  if (!hardware_settings_explicit_) {
+    hardware_settings_.rated_capacity_grams = load_cell_capacity_grams;
+  }
   status_.calibration_loaded = true;
   status_.state = ScaleState::sampling;
   const auto saved = store_.save_scale_calibration(proposed);

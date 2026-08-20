@@ -39,6 +39,8 @@ enum class BackendAvailability {
 };
 
 struct WorkflowSnapshot {
+  std::uint64_t spool_generation{0U};
+  std::uint64_t printer_revision{0U};
   WorkflowStage stage{WorkflowStage::awaiting_spool};
   bool openprinttag_available{false};
   nfc::openprinttag::MaterialRecord material;
@@ -88,7 +90,18 @@ class StationWorkflow final {
       int backend_toolhead_id,
       bool replace_occupied_confirmed,
       bool advanced_active_print_override,
-      const std::vector<config::ToolheadProfile>& profiles);
+      const std::vector<config::ToolheadProfile>& profiles,
+      std::optional<std::uint64_t> expected_spool_generation = std::nullopt,
+      std::optional<domain::SpoolId> expected_spool_id = std::nullopt,
+      ToolheadMutationPrecondition precondition = {},
+      std::optional<std::uint64_t> expected_printer_revision = std::nullopt);
+  [[nodiscard]] core::Result<AssignmentResult> unassign(
+      const std::string& printer_id,
+      int backend_toolhead_id,
+      bool advanced_active_print_override,
+      std::optional<std::uint64_t> expected_spool_generation = std::nullopt,
+      ToolheadMutationPrecondition precondition = {},
+      std::optional<std::uint64_t> expected_printer_revision = std::nullopt);
   [[nodiscard]] WorkflowSnapshot snapshot() const;
 
  private:
@@ -97,6 +110,8 @@ class StationWorkflow final {
   integrations::IPrinterAssignmentService& printer_backend_;
   ToolheadAssignmentService assignment_service_;
   WorkflowSnapshot state_;
+  std::uint64_t next_spool_generation_{1U};
+  std::uint64_t next_printer_revision_{1U};
 };
 
 }  // namespace opentag::services

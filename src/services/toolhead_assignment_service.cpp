@@ -11,7 +11,20 @@ core::Error request_error(const std::string& message) {
 }
 
 core::Error stale_error(const std::string& message) {
+  return {core::ErrorCategory::conflict, message, false};
+}
+
+core::Error verification_error(const std::string& message) {
   return {core::ErrorCategory::invalid_response, message, false};
+}
+
+bool precondition_matches(
+    const ToolheadMutationPrecondition& precondition,
+    const domain::Printer& printer,
+    const domain::Toolhead& toolhead) {
+  return !precondition.supplied ||
+      (precondition.expected_previous_spool_id == toolhead.assigned_spool &&
+       precondition.expected_printer_state == printer.state);
 }
 
 bool printer_state_is_unverified(domain::PrinterState state) {
@@ -93,6 +106,11 @@ core::Result<AssignmentResult> ToolheadAssignmentService::assign(
   result.previous_spool_id = toolhead.assigned_spool;
   result.expected_spool_id = request.spool_id;
 
+  if (!precondition_matches(request.precondition, printer, toolhead)) {
+    return core::Result<AssignmentResult>::failure(stale_error(
+        "Toolhead assignment precondition is stale; refresh before confirming"));
+  }
+
   if (toolhead.assigned_spool == request.spool_id) {
     result.outcome = AssignmentOutcome::already_in_expected_state;
     return core::Result<AssignmentResult>::success(std::move(result));
@@ -123,7 +141,7 @@ core::Result<AssignmentResult> ToolheadAssignmentService::assign(
     return core::Result<AssignmentResult>::failure(actual.error());
   }
   if (!actual.value().has_value() || *actual.value() != request.spool_id) {
-    return core::Result<AssignmentResult>::failure(stale_error(
+    return core::Result<AssignmentResult>::failure(verification_error(
         "FilaBridge assignment verification failed: mapped spool does not match"));
   }
   result.outcome = AssignmentOutcome::verified;
@@ -142,6 +160,11 @@ core::Result<AssignmentResult> ToolheadAssignmentService::unassign(
   AssignmentResult result;
   result.printer_state = printer.state;
   result.previous_spool_id = toolhead.assigned_spool;
+
+  if (!precondition_matches(request.precondition, printer, toolhead)) {
+    return core::Result<AssignmentResult>::failure(stale_error(
+        "Toolhead unassignment precondition is stale; refresh before confirming"));
+  }
 
   if (!toolhead.assigned_spool.has_value()) {
     result.outcome = AssignmentOutcome::already_in_expected_state;
@@ -168,7 +191,7 @@ core::Result<AssignmentResult> ToolheadAssignmentService::unassign(
     return core::Result<AssignmentResult>::failure(actual.error());
   }
   if (actual.value().has_value()) {
-    return core::Result<AssignmentResult>::failure(stale_error(
+    return core::Result<AssignmentResult>::failure(verification_error(
         "FilaBridge unassignment verification failed: toolhead is still mapped"));
   }
   result.outcome = AssignmentOutcome::verified;

@@ -18,18 +18,26 @@ enum class AssignmentOutcome {
   printer_state_override_required,
 };
 
+struct ToolheadMutationPrecondition {
+  bool supplied{false};
+  std::optional<domain::SpoolId> expected_previous_spool_id;
+  domain::PrinterState expected_printer_state{domain::PrinterState::unknown};
+};
+
 struct AssignmentRequest {
   std::string printer_id;
   int backend_toolhead_id{0};
   domain::SpoolId spool_id{0};
   bool replace_occupied_confirmed{false};
   bool advanced_active_print_override{false};
+  ToolheadMutationPrecondition precondition;
 };
 
 struct UnassignmentRequest {
   std::string printer_id;
   int backend_toolhead_id{0};
   bool advanced_active_print_override{false};
+  ToolheadMutationPrecondition precondition;
 };
 
 struct AssignmentResult {

@@ -226,8 +226,29 @@ void test_missing_stable_printer_id_aborts_before_mutation() {
   TEST_ASSERT_FALSE(result.ok());
   TEST_ASSERT_EQUAL_INT(0, backend.assign_calls);
   TEST_ASSERT_EQUAL(
-      static_cast<int>(ErrorCategory::invalid_response),
+      static_cast<int>(ErrorCategory::conflict),
       static_cast<int>(result.error().category));
+}
+
+void test_stale_assignment_confirmation_aborts_before_mutation() {
+  FakeBackend backend;
+  backend.current_printers = {printer(PrinterState::idle, 204)};
+  ToolheadAssignmentService service(backend);
+  auto input = request();
+  input.replace_occupied_confirmed = true;
+  input.precondition.supplied = true;
+  input.precondition.expected_previous_spool_id = 104;
+  input.precondition.expected_printer_state = PrinterState::idle;
+
+  const auto result = service.assign(input);
+
+  TEST_ASSERT_FALSE(result.ok());
+  TEST_ASSERT_EQUAL_INT(0, backend.assign_calls);
+  TEST_ASSERT_EQUAL(
+      static_cast<int>(ErrorCategory::conflict),
+      static_cast<int>(result.error().category));
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos, result.error().message.find("stale"));
 }
 
 int main(int, char**) {
@@ -240,5 +261,6 @@ int main(int, char**) {
   RUN_TEST(test_same_spool_is_idempotent_without_a_write);
   RUN_TEST(test_unassignment_is_re_read_and_verified_empty);
   RUN_TEST(test_missing_stable_printer_id_aborts_before_mutation);
+  RUN_TEST(test_stale_assignment_confirmation_aborts_before_mutation);
   return UNITY_END();
 }

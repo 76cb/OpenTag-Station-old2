@@ -110,8 +110,20 @@ class FakePrinterBackend final : public IPrinterAssignmentService {
         {ErrorCategory::invalid_response, "missing toolhead", false});
   }
 
-  Result<void> unassign_spool(const std::string&, int) override {
-    return Result<void>::success();
+  Result<void> unassign_spool(
+      const std::string& printer_id,
+      int backend_toolhead_id) override {
+    for (auto& printer : printers) {
+      if (printer.id != printer_id) continue;
+      for (auto& toolhead : printer.toolheads) {
+        if (toolhead.backend_id == backend_toolhead_id) {
+          toolhead.assigned_spool.reset();
+          return Result<void>::success();
+        }
+      }
+    }
+    return Result<void>::failure(
+        {ErrorCategory::invalid_response, "missing toolhead", false});
   }
 
   BackendCapabilities capabilities() const override {
@@ -350,6 +362,89 @@ void test_disabled_local_toolhead_profile_blocks_assignment() {
   TEST_ASSERT_EQUAL_INT(0, printers.assignment_calls);
 }
 
+void test_workflow_unassignment_uses_shared_verified_safety_path() {
+  FakeResolver resolver;
+  FakePrinterBackend printers;
+  printers.printers = {xl(147)};
+  StationWorkflow workflow(resolver, printers);
+  const auto connected = workflow.refresh_printers();
+  opentag::services::ToolheadMutationPrecondition precondition;
+  precondition.supplied = true;
+  precondition.expected_previous_spool_id = 147;
+  precondition.expected_printer_state = PrinterState::idle;
+
+  const auto result = workflow.unassign(
+      "xl-stable-id",
+      2,
+      false,
+      connected.spool_generation,
+      precondition);
+
+  TEST_ASSERT_TRUE(result.ok());
+  TEST_ASSERT_TRUE(result.value().verified());
+  TEST_ASSERT_FALSE(
+      workflow.snapshot().printers.front().toolheads[2].assigned_spool.has_value());
+}
+
+void test_stale_workflow_generation_rejects_assignment() {
+  FakeResolver resolver;
+  resolver.next = Result<SpoolResolution>::success({
+      SpoolResolutionStatus::matched,
+      SpoolMatchSource::metadata,
+      {spool()},
+  });
+  FakePrinterBackend printers;
+  StationWorkflow workflow(resolver, printers);
+  const auto identified = workflow.accept_identified_spool(
+      material(), Uid{}, {900.0F, true}, {}, {5.0F, 20.0F});
+  const auto connected = workflow.refresh_printers();
+
+  const auto result = workflow.assign(
+      "xl-stable-id",
+      2,
+      false,
+      false,
+      {profile()},
+      identified.spool_generation + 1U,
+      147);
+
+  TEST_ASSERT_FALSE(result.ok());
+  TEST_ASSERT_EQUAL_INT(0, printers.assignment_calls);
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos, result.error().message.find("changed"));
+  TEST_ASSERT_TRUE(connected.filabridge_assignment_available);
+}
+
+void test_stale_printer_revision_rejects_assignment() {
+  FakeResolver resolver;
+  resolver.next = Result<SpoolResolution>::success({
+      SpoolResolutionStatus::matched,
+      SpoolMatchSource::metadata,
+      {spool()},
+  });
+  FakePrinterBackend printers;
+  StationWorkflow workflow(resolver, printers);
+  const auto identified = workflow.accept_identified_spool(
+      material(), Uid{}, {900.0F, true}, {}, {5.0F, 20.0F});
+  const auto connected = workflow.refresh_printers();
+
+  const auto result = workflow.assign(
+      "xl-stable-id",
+      2,
+      false,
+      false,
+      {profile()},
+      identified.spool_generation,
+      147,
+      {},
+      connected.printer_revision + 1U);
+
+  TEST_ASSERT_FALSE(result.ok());
+  TEST_ASSERT_EQUAL_INT(0, printers.assignment_calls);
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos, result.error().message.find("changed"));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_complete_decoded_tag_to_verified_t3_assignment_slice);
@@ -359,5 +454,8 @@ int main(int, char**) {
   RUN_TEST(test_filabridge_outage_keeps_identification_and_never_queues_assignment);
   RUN_TEST(test_unknown_filabridge_version_stays_online_read_only);
   RUN_TEST(test_disabled_local_toolhead_profile_blocks_assignment);
+  RUN_TEST(test_workflow_unassignment_uses_shared_verified_safety_path);
+  RUN_TEST(test_stale_workflow_generation_rejects_assignment);
+  RUN_TEST(test_stale_printer_revision_rejects_assignment);
   return UNITY_END();
 }

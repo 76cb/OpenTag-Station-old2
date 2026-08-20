@@ -8,6 +8,7 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 
+#include "application/operation_registry.hpp"
 #include "config/configuration_service.hpp"
 #include "network/wifi_service.hpp"
 #include "services/first_run_setup.hpp"
@@ -18,11 +19,17 @@ class ConfigurationWorker {
  public:
   ConfigurationWorker(
       config::ConfigurationService& configuration,
-      network::WifiService& network)
-      : configuration_(configuration), network_(network) {}
+      network::WifiService& network,
+      OperationRegistry& operations)
+      : configuration_(configuration),
+        network_(network),
+        operations_(operations) {}
 
   [[nodiscard]] bool start();
-  [[nodiscard]] bool submit_replace(const config::Configuration& configuration);
+  [[nodiscard]] CommandReceipt submit_replace(
+      const config::Configuration& configuration,
+      std::uint64_t expected_revision,
+      std::uint32_t now_ms);
   [[nodiscard]] bool submit_setup_completion(services::SetupStep step);
   [[nodiscard]] std::size_t pending() const {
     return pending_.load(std::memory_order_relaxed);
@@ -41,6 +48,8 @@ class ConfigurationWorker {
     CommandType type{CommandType::replace};
     config::Configuration configuration;
     services::SetupStep setup_step{services::SetupStep::welcome};
+    std::uint64_t expected_revision{0U};
+    std::uint64_t operation_id{0U};
   };
 
   static void task_entry(void* context);
@@ -49,6 +58,7 @@ class ConfigurationWorker {
 
   config::ConfigurationService& configuration_;
   network::WifiService& network_;
+  OperationRegistry& operations_;
   QueueHandle_t queue_{nullptr};
   TaskHandle_t task_{nullptr};
   std::atomic_size_t pending_{0U};

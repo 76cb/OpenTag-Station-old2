@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include "boards/wt32_sc01_plus_rev_a.hpp"
 #include "diagnostics/build_info.hpp"
@@ -418,6 +419,16 @@ void UiService::build_setup_screen() {
         configured.filabridge.selected_printer_id,
         128U,
         false);
+  } else if (step == services::SetupStep::ready) {
+    setup_input_one_ = create_setup_textarea(
+        90,
+        "Local API token (16-128 characters)",
+        configured.web.access_token,
+        128U,
+        true);
+    lv_textarea_set_accepted_chars(
+        setup_input_one_,
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~");
   }
 
   const auto make_button = [this, screen](
@@ -561,19 +572,36 @@ void UiService::toolhead_callback(lv_event_t* event) {
       printer->state == domain::PrinterState::unknown ||
       printer->state == domain::PrinterState::offline ||
       printer->state == domain::PrinterState::not_configured;
+  if (!occupied && !active && !state_unverified) {
+    services::ToolheadMutationPrecondition precondition;
+    precondition.supplied = true;
+    precondition.expected_previous_spool_id = toolhead->assigned_spool;
+    precondition.expected_printer_state = printer->state;
+    const auto receipt = self->backend_worker_.submit_assignment_operation(
+        printer->id,
+        backend_id,
+        false,
+        false,
+        state.spool_generation,
+        state.spool->id,
+        std::move(precondition),
+        state.printer_revision);
+    self->workflow_feedback_ =
+        receipt.accepted ? "Assignment queued for verification"
+                         : "Assignment rejected or backend queue is full";
+    self->refresh_workflow();
+    return;
+  }
+
   self->pending_printer_id_ = printer->id;
   self->pending_backend_toolhead_id_ = backend_id;
   self->pending_replace_confirmation_ = occupied;
   self->pending_active_override_ = active || state_unverified;
-
-  if (!occupied && !active && !state_unverified) {
-    const bool queued = self->backend_worker_.submit_assignment(
-        printer->id, backend_id, false, false);
-    self->workflow_feedback_ = queued ? "Assignment queued for verification"
-                                      : "Backend command queue is full";
-    self->refresh_workflow();
-    return;
-  }
+  self->pending_spool_generation_ = state.spool_generation;
+  self->pending_spool_id_ = state.spool->id;
+  self->pending_printer_revision_ = state.printer_revision;
+  self->pending_previous_spool_id_ = toolhead->assigned_spool;
+  self->pending_printer_state_ = printer->state;
 
   const char* title = active
                           ? "ACTIVE PRINT"
@@ -617,26 +645,41 @@ void UiService::assignment_confirmation_callback(lv_event_t* event) {
   auto* message_box = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
   const char* action = lv_msgbox_get_active_btn_text(message_box);
   if (action != nullptr && std::strcmp(action, "Cancel") != 0) {
-    const bool queued = self->backend_worker_.submit_assignment(
+    services::ToolheadMutationPrecondition precondition;
+    precondition.supplied = true;
+    precondition.expected_previous_spool_id =
+        self->pending_previous_spool_id_;
+    precondition.expected_printer_state = self->pending_printer_state_;
+    const auto receipt = self->backend_worker_.submit_assignment_operation(
         self->pending_printer_id_,
         self->pending_backend_toolhead_id_,
         self->pending_replace_confirmation_,
-        self->pending_active_override_);
-    self->workflow_feedback_ = queued
-                                   ? "Safety override queued for verification"
-                                   : "Backend command queue is full";
+        self->pending_active_override_,
+        self->pending_spool_generation_,
+        self->pending_spool_id_,
+        std::move(precondition),
+        self->pending_printer_revision_);
+    self->workflow_feedback_ =
+        receipt.accepted ? "Safety override queued for verification"
+                         : "Assignment rejected or backend queue is full";
   }
   self->pending_printer_id_.clear();
   self->pending_backend_toolhead_id_ = -1;
   self->pending_replace_confirmation_ = false;
   self->pending_active_override_ = false;
+  self->pending_spool_generation_.reset();
+  self->pending_spool_id_.reset();
+  self->pending_printer_revision_.reset();
+  self->pending_previous_spool_id_.reset();
+  self->pending_printer_state_ = domain::PrinterState::unknown;
   lv_msgbox_close(message_box);
   self->refresh_workflow();
 }
 
 void UiService::setup_save_callback(lv_event_t* event) {
   auto* self = static_cast<UiService*>(lv_event_get_user_data(event));
-  auto updated = self->configuration_.snapshot();
+  const auto versioned = self->configuration_.versioned_snapshot();
+  auto updated = versioned.configuration;
   const auto step = self->first_run_setup_.current();
   const std::string first = self->setup_input_one_ != nullptr
                                 ? lv_textarea_get_text(self->setup_input_one_)
@@ -655,10 +698,14 @@ void UiService::setup_save_callback(lv_event_t* event) {
     updated.filabridge.authentication_token = second;
   } else if (step == services::SetupStep::printer_selection) {
     updated.filabridge.selected_printer_id = first;
+  } else if (step == services::SetupStep::ready) {
+    updated.web.access_token = first;
   }
   updated.setup.completed_steps |=
       1U << static_cast<std::uint8_t>(step);
-  if (!self->configuration_worker_.submit_replace(updated)) {
+  const auto receipt = self->configuration_worker_.submit_replace(
+      updated, versioned.revision, millis());
+  if (!receipt.accepted) {
     self->setup_feedback_ = "Configuration queue is unavailable";
   } else {
     self->setup_feedback_ = "Save queued";
@@ -741,7 +788,7 @@ void UiService::refresh_setup() {
       body = "NFC STATUS\nST25R3916B software is guarded. Exact module wiring and RFAL licensing are still required before RF can be enabled.";
       break;
     case services::SetupStep::ready:
-      body = "READY\nFinish to enter the spool workflow. Incomplete steps stay available from Setup.";
+      body = "READY\nSet and save a 16-128 character local API token. Browser mutations remain disabled until it is configured.";
       break;
   }
   lv_label_set_text(setup_body_label_, body);
@@ -775,9 +822,10 @@ void UiService::refresh_setup() {
       status = "NFC disabled by wiring guard";
       break;
     case services::SetupStep::ready:
-      status = first_run_setup_.complete()
-                   ? "Setup previously confirmed"
-                   : "You may finish with incomplete steps";
+      status = configured.web.access_token.empty()
+                   ? "Browser mutations disabled until a local API token is configured"
+                   : "Local API token configured; browser mutations may be authorized";
+      if (first_run_setup_.complete()) status += "\nSetup previously confirmed";
       break;
     case services::SetupStep::welcome:
       status = "Configuration schema " +

@@ -29,11 +29,17 @@ core::Error assignment_read_only() {
   };
 }
 
+core::Error stale_request(const std::string& message) {
+  return {core::ErrorCategory::conflict, message, false};
+}
+
 }  // namespace
 
 void StationWorkflow::clear() {
   std::lock_guard<std::mutex> lock(mutex_);
   state_ = {};
+  state_.spool_generation = next_spool_generation_++;
+  state_.printer_revision = next_printer_revision_++;
 }
 
 WorkflowSnapshot StationWorkflow::accept_identified_spool(
@@ -53,16 +59,19 @@ WorkflowSnapshot StationWorkflow::accept_identified_spool(
                       : WorkflowStage::waiting_for_stable_weight;
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    pending.spool_generation = next_spool_generation_++;
     const auto filabridge = state_.filabridge;
     const auto filabridge_assignment_available =
         state_.filabridge_assignment_available;
     const auto printers = state_.printers;
+    const auto printer_revision = state_.printer_revision;
     const auto filabridge_error = state_.filabridge_error;
     state_ = pending;
     state_.filabridge = filabridge;
     state_.filabridge_assignment_available =
         filabridge_assignment_available;
     state_.printers = printers;
+    state_.printer_revision = printer_revision;
     state_.filabridge_error = filabridge_error;
   }
   if (!physical_weight.stable) return snapshot();
@@ -139,6 +148,7 @@ WorkflowSnapshot StationWorkflow::refresh_printers() {
     state_.filabridge_assignment_available = false;
     state_.filabridge_error = printers.error();
     state_.printers.clear();
+    state_.printer_revision = next_printer_revision_++;
     return state_;
   }
   state_.filabridge = BackendAvailability::online;
@@ -147,6 +157,7 @@ WorkflowSnapshot StationWorkflow::refresh_printers() {
       capabilities.has(integrations::BackendCapability::unmap_toolhead);
   state_.filabridge_error.reset();
   state_.printers = printers.value();
+  state_.printer_revision = next_printer_revision_++;
   return state_;
 }
 
@@ -170,6 +181,7 @@ void StationWorkflow::set_filabridge_probe(
       online && assignment_available;
   state_.filabridge_error = std::move(error);
   if (!online) state_.printers.clear();
+  if (!online) state_.printer_revision = next_printer_revision_++;
 }
 
 core::Result<AssignmentResult> StationWorkflow::assign(
@@ -177,7 +189,11 @@ core::Result<AssignmentResult> StationWorkflow::assign(
     int backend_toolhead_id,
     bool replace_occupied_confirmed,
     bool advanced_active_print_override,
-    const std::vector<config::ToolheadProfile>& profiles) {
+    const std::vector<config::ToolheadProfile>& profiles,
+    std::optional<std::uint64_t> expected_spool_generation,
+    std::optional<domain::SpoolId> expected_spool_id,
+    ToolheadMutationPrecondition precondition,
+    std::optional<std::uint64_t> expected_printer_revision) {
   domain::SpoolId spool_id = 0;
   nfc::openprinttag::MaterialRecord material;
   {
@@ -185,6 +201,17 @@ core::Result<AssignmentResult> StationWorkflow::assign(
     state_.assignment_error.reset();
     state_.last_assignment.reset();
     state_.compatibility_advisories.clear();
+    if ((expected_spool_generation.has_value() &&
+         *expected_spool_generation != state_.spool_generation) ||
+        (expected_spool_id.has_value() &&
+         (!state_.spool.has_value() || state_.spool->id != *expected_spool_id)) ||
+        (expected_printer_revision.has_value() &&
+         *expected_printer_revision != state_.printer_revision)) {
+      const auto error = stale_request(
+          "Spool or printer snapshot changed while the assignment was pending; refresh and retry");
+      state_.assignment_error = error;
+      return core::Result<AssignmentResult>::failure(error);
+    }
     if (!state_.spool.has_value()) {
       const core::Error error{
           core::ErrorCategory::configuration,
@@ -231,6 +258,7 @@ core::Result<AssignmentResult> StationWorkflow::assign(
   request.spool_id = spool_id;
   request.replace_occupied_confirmed = replace_occupied_confirmed;
   request.advanced_active_print_override = advanced_active_print_override;
+  request.precondition = std::move(precondition);
   const auto result = assignment_service_.assign(request);
 
   std::lock_guard<std::mutex> lock(mutex_);
@@ -253,6 +281,70 @@ core::Result<AssignmentResult> StationWorkflow::assign(
       }
     }
     state_.stage = WorkflowStage::assignment_complete;
+    state_.printer_revision = next_printer_revision_++;
+  }
+  return result;
+}
+
+core::Result<AssignmentResult> StationWorkflow::unassign(
+    const std::string& printer_id,
+    int backend_toolhead_id,
+    bool advanced_active_print_override,
+    std::optional<std::uint64_t> expected_spool_generation,
+    ToolheadMutationPrecondition precondition,
+    std::optional<std::uint64_t> expected_printer_revision) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    state_.assignment_error.reset();
+    state_.last_assignment.reset();
+    if ((expected_spool_generation.has_value() &&
+         *expected_spool_generation != state_.spool_generation) ||
+        (expected_printer_revision.has_value() &&
+         *expected_printer_revision != state_.printer_revision)) {
+      const auto error = stale_request(
+          "Spool or printer snapshot changed while the unassignment was pending; refresh and retry");
+      state_.assignment_error = error;
+      return core::Result<AssignmentResult>::failure(error);
+    }
+    if (state_.filabridge == BackendAvailability::offline) {
+      const auto error = assignment_unavailable();
+      state_.assignment_error = error;
+      return core::Result<AssignmentResult>::failure(error);
+    }
+    if (!state_.filabridge_assignment_available) {
+      const auto error = assignment_read_only();
+      state_.assignment_error = error;
+      return core::Result<AssignmentResult>::failure(error);
+    }
+  }
+
+  UnassignmentRequest request;
+  request.printer_id = printer_id;
+  request.backend_toolhead_id = backend_toolhead_id;
+  request.advanced_active_print_override = advanced_active_print_override;
+  request.precondition = std::move(precondition);
+  const auto result = assignment_service_.unassign(request);
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!result.ok()) {
+    state_.assignment_error = result.error();
+    if (connection_failure(result.error())) {
+      state_.filabridge = BackendAvailability::offline;
+      state_.filabridge_assignment_available = false;
+    }
+    return core::Result<AssignmentResult>::failure(result.error());
+  }
+  state_.last_assignment = result.value();
+  if (result.value().verified()) {
+    for (auto& printer : state_.printers) {
+      if (printer.id != printer_id) continue;
+      for (auto& toolhead : printer.toolheads) {
+        if (toolhead.backend_id == backend_toolhead_id) {
+          toolhead.assigned_spool.reset();
+        }
+      }
+    }
+    state_.printer_revision = next_printer_revision_++;
   }
   return result;
 }

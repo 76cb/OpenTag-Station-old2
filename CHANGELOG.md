@@ -86,11 +86,37 @@ Versioning once releases begin.
 - A bounded backend FreeRTOS owner plus a Prusa XL-first LVGL screen displaying
   live T1–T5 assignments and explicit replacement/active-print warnings without
   performing HTTP from touch callbacks.
+- Phase 9 transport-neutral routing with 23 metadata-declared `/api/v1` routes,
+  a consistent versioned JSON envelope, bounded request parsing, strict typed
+  schemas, mutation idempotency keys, and conflict responses.
+- Compile-time-bounded embedded HTML/CSS/JavaScript assets with an accessible
+  local administration UI and `/api/v1/events` WebSocket live updates. Browser
+  refreshes are event-driven and coalesced rather than driven by aggressive
+  global polling.
+- A central operation registry returning asynchronous operation IDs for
+  configuration, scale, backend, toolhead, reboot, and factory-reset
+  commands, with bounded owner queues and targeted terminal-status checks.
+- Credential-redacted configuration reads and allowlisted imports plus typed
+  partial PATCH updates guarded by an expected configuration revision. Omitted
+  credentials are preserved and explicit empty values clear them.
+- Local API mutation authentication using a 16–128 character bearer token whose
+  initial value is provisioned on the physical touchscreen. The browser keeps
+  the entered command token only in memory for the current tab and clears it
+  after an unauthorized response.
+- Persistent YZC-133 hardware profiles corrected to the actual/default 5 kg
+  cell while retaining the 2 kg variant and legacy-calibration inference.
+- Explicit NFC-unavailable responses for the wiring/RFAL-gated build, guarded
+  reboot/factory-reset commands delegated to their owner, and a read-only
+  `/api/v1/update` Phase 10 placeholder with no installer or A/B behavior.
 
 ### Verified
 
-- Ninety-seven native unit tests pass across twelve suites.
-- WT32-SC01 Plus firmware compiles against the pinned dependency set.
+- The complete Phase 9 native run passes all 163 cases across eighteen suites.
+- The pinned WT32-SC01 Plus firmware build succeeds with RAM usage of
+  140,880/327,680 bytes (43.0%) and flash usage of 1,848,673/5,242,880 bytes
+  (35.3%): +15,208 RAM bytes and +209,972 flash bytes versus Phase 8.
+- Portable routing, parsing, patching, and bounded ledgers are host-executed;
+  the embedded browser, transport, context, and device controls are compiled.
 - Physical Phase 1 hardware verification remains outstanding.
 - Physical ST25R3916B, NFC-V, and OpenPrintTag verification remains outstanding.
 - Physical NAU7802/load-cell calibration and repeatability verification remains
@@ -99,3 +125,8 @@ Versioning once releases begin.
   outstanding.
 - Live Spoolman v0.26.1, FilaBridge v1.2.2, and five-toolhead assignment
   verification remain outstanding.
+- Physical-browser validation of the embedded client, `/api/v1`, WebSocket
+  behavior, bearer-token flow, controlled reboot/reset, and target-LAN behavior
+  remains outstanding.
+- OTA upload, installation, A/B switching, pending-image validation, and
+  rollback remain Phase 10 work; Phase 9 implements only the GET placeholder.

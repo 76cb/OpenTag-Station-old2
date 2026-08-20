@@ -25,6 +25,17 @@ core::Error configuration_error(const std::string& message) {
   return {core::ErrorCategory::configuration, message, false};
 }
 
+core::Error revision_conflict(
+    std::uint64_t expected_revision,
+    std::uint64_t current_revision) {
+  return {
+      core::ErrorCategory::conflict,
+      "configuration revision conflict: expected " +
+          std::to_string(expected_revision) + ", current " +
+          std::to_string(current_revision),
+      true};
+}
+
 bool valid_hostname(const std::string& value) {
   if (value.empty() || value.size() > 63U || value.front() == '-' ||
       value.back() == '-') {
@@ -33,6 +44,17 @@ bool valid_hostname(const std::string& value) {
   return std::all_of(value.begin(), value.end(), [](char character) {
     return (character >= 'a' && character <= 'z') ||
         (character >= '0' && character <= '9') || character == '-';
+  });
+}
+
+bool valid_web_access_token(const std::string& value) {
+  if (value.empty()) return true;
+  if (value.size() < 16U || value.size() > 128U) return false;
+  return std::all_of(value.begin(), value.end(), [](char character) {
+    return (character >= 'a' && character <= 'z') ||
+        (character >= 'A' && character <= 'Z') ||
+        (character >= '0' && character <= '9') || character == '-' ||
+        character == '.' || character == '_' || character == '~';
   });
 }
 
@@ -107,7 +129,17 @@ JsonObject object_at(JsonObject parent, const char* key) {
              : parent[key].to<JsonObject>();
 }
 
+bool capacities_match(float left, float right) {
+  return std::fabs(left - right) <= 0.01F;
+}
+
 void write_scale(JsonDocument& document, const Configuration& configuration) {
+  auto profile = object_at(document, "scale_profile");
+  profile["load_cell_model"] = configuration.scale_hardware.load_cell_model;
+  profile["rated_capacity_grams"] =
+      configuration.scale_hardware.rated_capacity_grams;
+  profile["overload_ratio"] = configuration.scale_hardware.overload_ratio;
+
   if (!configuration.scale_calibration.has_value()) {
     document.remove("scale");
     return;
@@ -155,6 +187,10 @@ void write_known(JsonDocument& document, const Configuration& configuration) {
   filabridge["selected_printer_id"] =
       configuration.filabridge.selected_printer_id;
   filabridge["ca_certificate_pem"] = configuration.filabridge.ca_certificate_pem;
+
+  auto web = object_at(document, "web");
+  web.remove("access_token_configured");
+  web["access_token"] = configuration.web.access_token;
 
   write_scale(document, configuration);
 
@@ -294,6 +330,23 @@ core::Result<Configuration> read_configuration(const JsonDocument& document) {
   result.filabridge.ca_certificate_pem = text_or(
       filabridge["ca_certificate_pem"], result.filabridge.ca_certificate_pem);
 
+  const auto web = document["web"].as<JsonObjectConst>();
+  result.web.access_token =
+      text_or(web["access_token"], result.web.access_token);
+
+  const bool has_scale_profile =
+      document["scale_profile"].is<JsonObjectConst>();
+  if (has_scale_profile) {
+    const auto profile = document["scale_profile"].as<JsonObjectConst>();
+    result.scale_hardware.load_cell_model = text_or(
+        profile["load_cell_model"], result.scale_hardware.load_cell_model);
+    result.scale_hardware.rated_capacity_grams = number_or<float>(
+        profile["rated_capacity_grams"],
+        result.scale_hardware.rated_capacity_grams);
+    result.scale_hardware.overload_ratio = number_or<float>(
+        profile["overload_ratio"], result.scale_hardware.overload_ratio);
+  }
+
   if (document["scale"].is<JsonObjectConst>()) {
     const auto scale = document["scale"].as<JsonObjectConst>();
     services::ScaleCalibration calibration;
@@ -308,6 +361,10 @@ core::Result<Configuration> read_configuration(const JsonDocument& document) {
     calibration.load_cell_capacity_grams =
         number_or<float>(scale["load_cell_capacity_grams"], 0.0F);
     result.scale_calibration = calibration;
+    if (!has_scale_profile) {
+      result.scale_hardware.rated_capacity_grams =
+          calibration.load_cell_capacity_grams;
+    }
   }
 
   if (document["toolheads"].is<JsonArrayConst>()) {
@@ -461,9 +518,21 @@ core::Result<void> Configuration::validate() const {
     return core::Result<void>::failure(
         configuration_error("backend settings are invalid"));
   }
+  if (!valid_web_access_token(web.access_token)) {
+    return core::Result<void>::failure(
+        configuration_error("local web access token is invalid"));
+  }
+  const auto scale_hardware_valid = scale_hardware.validate();
+  if (!scale_hardware_valid.ok()) return scale_hardware_valid;
   if (scale_calibration.has_value()) {
     const auto scale_valid = scale_calibration->validate();
     if (!scale_valid.ok()) return scale_valid;
+    if (!capacities_match(
+            scale_hardware.rated_capacity_grams,
+            scale_calibration->load_cell_capacity_grams)) {
+      return core::Result<void>::failure(configuration_error(
+          "scale calibration capacity does not match hardware profile"));
+    }
   }
   if (toolheads.size() > 8U) {
     return core::Result<void>::failure(
@@ -594,9 +663,10 @@ core::Result<void> ConfigurationService::initialize() {
     status_.recovered_from_backup = recovered_from_backup;
     status_.loaded_schema = loaded->loaded_schema;
     if (loaded->migrated || recovered_from_backup) {
-      const auto saved = persist_locked(configuration_);
+      const auto saved = persist_locked(configuration_, false);
       if (!saved.ok()) return saved;
     }
+    ++revision_;
     return core::Result<void>::success();
   }
 
@@ -604,14 +674,19 @@ core::Result<void> ConfigurationService::initialize() {
     const auto legacy = legacy_scale_store_.load_scale_calibration();
     if (legacy.ok()) {
       configuration_.scale_calibration = legacy.value();
+      if (legacy.value().has_value()) {
+        configuration_.scale_hardware.rated_capacity_grams =
+            legacy.value()->load_cell_capacity_grams;
+      }
     } else {
       status_.last_error = legacy.error();
     }
     write_known(impl_->document, configuration_);
     status_.initialized = true;
     status_.loaded_schema = Configuration::current_schema;
-    const auto saved = persist_locked(configuration_);
+    const auto saved = persist_locked(configuration_, false);
     if (!saved.ok()) return saved;
+    ++revision_;
     return core::Result<void>::success();
   }
 
@@ -629,13 +704,26 @@ Configuration ConfigurationService::snapshot() const {
   return configuration_;
 }
 
+VersionedConfiguration ConfigurationService::versioned_snapshot() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return {configuration_, revision_};
+}
+
+std::uint64_t ConfigurationService::revision() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return revision_;
+}
+
 ConfigurationStatus ConfigurationService::status() const {
   const std::lock_guard<std::mutex> lock(mutex_);
-  return status_;
+  auto result = status_;
+  result.revision = revision_;
+  return result;
 }
 
 core::Result<void> ConfigurationService::persist_locked(
-    const Configuration& configuration) {
+    const Configuration& configuration,
+    bool advance_revision) {
   const auto valid = configuration.validate();
   if (!valid.ok()) return valid;
 
@@ -649,6 +737,23 @@ core::Result<void> ConfigurationService::persist_locked(
     status_.last_error = error;
     return core::Result<void>::failure(error);
   }
+  const bool hardware_identity_changed =
+      configuration_.scale_hardware.load_cell_model !=
+          configuration.scale_hardware.load_cell_model ||
+      !capacities_match(
+          configuration_.scale_hardware.rated_capacity_grams,
+          configuration.scale_hardware.rated_capacity_grams);
+  const bool clear_legacy_calibration =
+      !configuration.scale_calibration.has_value() &&
+      (configuration_.scale_calibration.has_value() ||
+       hardware_identity_changed);
+  if (clear_legacy_calibration) {
+    const auto cleared = legacy_scale_store_.clear_scale_calibration();
+    if (!cleared.ok()) {
+      status_.last_error = cleared.error();
+      return cleared;
+    }
+  }
   const auto saved = document_store_.save_configuration_document(serialized);
   if (!saved.ok()) {
     status_.persistence_available = false;
@@ -659,6 +764,7 @@ core::Result<void> ConfigurationService::persist_locked(
   configuration_ = configuration;
   status_.persistence_available = true;
   status_.last_error.reset();
+  if (advance_revision) ++revision_;
   return core::Result<void>::success();
 }
 
@@ -668,6 +774,21 @@ core::Result<void> ConfigurationService::replace(
   if (!status_.initialized) {
     return core::Result<void>::failure(
         configuration_error("configuration service is not initialized"));
+  }
+  return persist_locked(configuration);
+}
+
+core::Result<void> ConfigurationService::replace_if_revision(
+    const Configuration& configuration,
+    std::uint64_t expected_revision) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (!status_.initialized) {
+    return core::Result<void>::failure(
+        configuration_error("configuration service is not initialized"));
+  }
+  if (expected_revision != revision_) {
+    return core::Result<void>::failure(
+        revision_conflict(expected_revision, revision_));
   }
   return persist_locked(configuration);
 }
@@ -701,6 +822,10 @@ core::Result<std::string> ConfigurationService::export_json(
         !configuration_.filabridge.authentication_token.empty();
     filabridge["custom_ca_configured"] =
         !configuration_.filabridge.ca_certificate_pem.empty();
+    auto web = object_at(exported, "web");
+    web.remove("access_token");
+    web["access_token_configured"] =
+        !configuration_.web.access_token.empty();
   }
   std::string result;
   serializeJsonPretty(exported, result);
@@ -734,6 +859,7 @@ core::Result<void> ConfigurationService::import_json(
         configuration_.filabridge.authentication_token;
     imported.filabridge.ca_certificate_pem =
         configuration_.filabridge.ca_certificate_pem;
+    imported.web.access_token = configuration_.web.access_token;
   }
 
   JsonDocument previous;
@@ -769,17 +895,40 @@ core::Result<void> ConfigurationService::save_scale_calibration(
     return core::Result<void>::failure(
         configuration_error("configuration service is not initialized"));
   }
+
   auto updated = configuration_;
   updated.scale_calibration = calibration;
-  const auto saved = persist_locked(updated);
-  if (!saved.ok()) return saved;
+  const auto updated_valid = updated.validate();
+  if (!updated_valid.ok()) return updated_valid;
 
   const auto legacy_saved = legacy_scale_store_.save_scale_calibration(calibration);
   if (!legacy_saved.ok()) {
     status_.last_error = legacy_saved.error();
     return legacy_saved;
   }
-  return core::Result<void>::success();
+
+  // Keep the central document and runtime revision authoritative: a legacy
+  // mirror failure must never commit only the central copy. If the following
+  // document write fails, the same-profile mirror may be newer, but boot still
+  // prefers the existing central document and no live/CAS state advances.
+  return persist_locked(updated);
+}
+
+core::Result<void> ConfigurationService::clear_scale_calibration() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (!status_.initialized) {
+    return core::Result<void>::failure(
+        configuration_error("configuration service is not initialized"));
+  }
+  if (!configuration_.scale_calibration.has_value()) {
+    const auto cleared = legacy_scale_store_.clear_scale_calibration();
+    if (!cleared.ok()) status_.last_error = cleared.error();
+    return cleared;
+  }
+
+  auto updated = configuration_;
+  updated.scale_calibration.reset();
+  return persist_locked(updated);
 }
 
 core::Result<std::vector<domain::ConfirmedSpoolMapping>>

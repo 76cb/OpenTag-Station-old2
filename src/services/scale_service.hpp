@@ -4,10 +4,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "core/result.hpp"
 
 namespace opentag::services {
+
+struct ScaleHardwareSettings {
+  std::string load_cell_model{"YZC-133"};
+  float rated_capacity_grams{5000.0F};
+  float overload_ratio{1.10F};
+
+  [[nodiscard]] core::Result<void> validate() const;
+};
 
 struct ScaleCalibration {
   static constexpr std::uint32_t current_schema = 1U;
@@ -16,7 +25,7 @@ struct ScaleCalibration {
   std::int32_t zero_offset_counts{0};
   double counts_per_gram{0.0};
   float reference_grams{0.0F};
-  float load_cell_capacity_grams{2000.0F};
+  float load_cell_capacity_grams{5000.0F};
 
   [[nodiscard]] core::Result<void> validate() const;
 };
@@ -27,6 +36,7 @@ class IScaleCalibrationStore {
   [[nodiscard]] virtual core::Result<std::optional<ScaleCalibration>> load_scale_calibration() = 0;
   [[nodiscard]] virtual core::Result<void> save_scale_calibration(
       const ScaleCalibration& calibration) = 0;
+  [[nodiscard]] virtual core::Result<void> clear_scale_calibration() = 0;
 };
 
 class IScaleAdc {
@@ -97,6 +107,10 @@ class ScaleService {
   [[nodiscard]] core::Result<void> initialize(
       std::uint32_t now_ms,
       std::uint32_t operation_timeout_ms);
+  [[nodiscard]] core::Result<void> configure_hardware(
+      const ScaleHardwareSettings& settings);
+  [[nodiscard]] core::Result<void> reconfigure_hardware(
+      const ScaleHardwareSettings& settings);
   [[nodiscard]] core::Result<bool> poll(std::uint32_t now_ms);
   [[nodiscard]] core::Result<void> tare();
   [[nodiscard]] core::Result<ScaleCalibration> calibrate(
@@ -106,6 +120,9 @@ class ScaleService {
   [[nodiscard]] const ScaleStatus& status() const { return status_; }
   [[nodiscard]] const std::optional<ScaleCalibration>& calibration() const {
     return calibration_;
+  }
+  [[nodiscard]] const ScaleHardwareSettings& hardware_settings() const {
+    return hardware_settings_;
   }
 
  private:
@@ -117,6 +134,8 @@ class ScaleService {
   IScaleAdc& adc_;
   IScaleCalibrationStore& store_;
   ScaleProcessingConfig config_;
+  ScaleHardwareSettings hardware_settings_;
+  bool hardware_settings_explicit_{false};
   ScaleStatus status_;
   std::optional<ScaleCalibration> calibration_;
   std::optional<std::int32_t> pending_zero_offset_counts_;

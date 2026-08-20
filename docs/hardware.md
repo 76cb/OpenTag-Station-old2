@@ -8,7 +8,7 @@
 | Touch | FT6336U-compatible controller at I2C `0x38` | Driver implemented and compiled; hardware test pending |
 | Flash/PSRAM | 16 MB flash, QSPI PSRAM configuration | Diagnostics/buffer policy compiled; hardware test pending |
 | Scale ADC | NAU7802 at I2C `0x2A` | Driver/service implemented, compiled, and host-tested; hardware test pending |
-| Load cell | YZC-133, initial 2 kg target | User requirement |
+| Load cell | YZC-133, 5 kg actual/default profile; 2 kg supported | Software implemented and host-tested; physical validation pending |
 | NFC frontend | ST25R3916B, SPI, IRQ, reset/control | Mandatory; module/wiring unresolved |
 | Tag technology | NFC-V / ISO15693 | Confirmed by current OpenPrintTag specification |
 
@@ -99,11 +99,32 @@ reports NFC disabled.
 The driver uses the NAU7802 at 3.0 V LDO, gain 128, and 10 samples/second on the
 second ESP32 I2C controller so it cannot reconfigure the touch bus. Startup,
 revision detection, raw reads, internal calibration, and disconnect recovery are
-implemented with bounded waits. Persistent scale data includes zero offset,
-signed calibration factor, reference weight, capacity, schema, and CRC. A 5 kg
-cell is a profile/calibration change, not an application redesign.
+implemented with bounded waits.
+
+The actual assembly specifies the 5 kg YZC-133, and fresh or uncalibrated
+configuration therefore defaults to model `YZC-133`, rated capacity 5,000 g,
+and overload ratio 1.10. The 2 kg YZC-133 remains supported. Configuration
+schema 3 stores those values in the separate `scale_profile` fields
+`load_cell_model`, `rated_capacity_grams`, and `overload_ratio`. Calibration
+continues to store zero offset, signed counts-per-gram factor, reference weight,
+capacity, and schema; the rollback-compatible NVS mirror also retains its CRC.
+
+The profile object is an additive schema-3 field. When it is absent from an
+older document, software infers rated capacity from an existing calibration,
+preserving deployed 2 kg configurations. Older standalone NVS calibration is
+handled the same way. If neither a profile nor calibration exists, the 5 kg
+default applies. A calibration is accepted only when its capacity matches the
+profile; changing model or rated capacity requires a new tare and reference
+calibration. An overload-ratio-only change preserves calibration.
+
+The software overload diagnostic is asserted when the absolute calibrated
+weight is strictly greater than rated capacity multiplied by overload ratio:
+5,500 g for the default 5 kg/1.10 profile and 2,200 g for a 2 kg/1.10 profile.
+Raw ADC saturation is reported independently. These diagnostics do not establish
+a safe mechanical overload limit or prevent damage above rated capacity.
 
 The 10-sample window and stability/creep thresholds are safe software defaults,
-not measured claims. Final values, calibration accuracy, repeatability, and
-mechanical overload behavior require the hardware procedure in
-[scale.md](scale.md).
+not measured claims. Profile behavior is implemented and host-tested, but the
+actual 5 kg load cell has not been physically validated. Final values,
+calibration accuracy, repeatability, and mechanical overload behavior require
+the hardware procedure in [scale.md](scale.md).

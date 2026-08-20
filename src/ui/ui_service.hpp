@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include <lvgl.h>
 
@@ -132,6 +133,11 @@ class UiService {
   int pending_backend_toolhead_id_{-1};
   bool pending_replace_confirmation_{false};
   bool pending_active_override_{false};
+  std::optional<std::uint64_t> pending_spool_generation_;
+  std::optional<domain::SpoolId> pending_spool_id_;
+  std::optional<std::uint64_t> pending_printer_revision_;
+  std::optional<domain::SpoolId> pending_previous_spool_id_;
+  domain::PrinterState pending_printer_state_{domain::PrinterState::unknown};
 };
 
 }  // namespace opentag::ui

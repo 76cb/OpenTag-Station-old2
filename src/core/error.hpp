@@ -10,6 +10,7 @@ enum class ErrorCategory {
   backend_unavailable,
   api_changed,
   invalid_response,
+  conflict,
   nfc_communication,
   nfc_crc,
   multiple_tags,
