@@ -14,7 +14,7 @@ no PN532 implementation or fallback.
 ## Project status
 
 The repository contains the Phase 0 research baseline and implemented,
-compiled software through Phase 6:
+compiled software through Phase 7:
 
 - pinned PlatformIO, ESP32, LVGL, display, scale, and JSON dependencies;
 - A/B OTA partition layout;
@@ -55,20 +55,29 @@ compiled software through Phase 6:
 - a dedicated Wi-Fi owner with asynchronous scan, stored credentials,
   bounded connection attempts, exponential reconnect, DHCP/RSSI/IP/DNS/mDNS/NTP
   diagnostics, plus bounded HTTP and CA-verified HTTPS transport;
-- 49 native tests covering the domain foundation, official OpenPrintTag
+- a bounded Spoolman adapter with health/runtime probes, explicit capability
+  reporting, strict normalized responses, filter/list/get/create/location/field
+  operations, guarded verified remaining-weight writes, and one-key custom-field
+  updates that preserve unrelated metadata;
+- deterministic spool identity resolution through configured instance UUID,
+  confirmed cache, NFC UID, GTIN/package/material identity, and metadata, with
+  explicit ambiguous/conflict results and persistent conflict-checked mappings;
+- 69 native tests covering the domain foundation, official OpenPrintTag
   fixtures and malformed inputs, NFC-V safety, frontend recovery, and scale
   processing/fault behavior, configuration transactions/migrations/recovery,
-  setup navigation, URL policy, and reconnect backoff.
+  setup navigation, URL policy, reconnect backoff, Spoolman contracts, and
+  deterministic identity resolution.
 
-The Phase 1–6 software sources and WT32 firmware image compile, and the host
+The Phase 1–7 software sources and WT32 firmware image compile, and the host
 tests pass.
 Display, touch, backlight, storage, and PSRAM behavior still require execution
 on the actual board, so Phase 1 is not hardware-verified. NFC cannot be connected
 to a real frontend until the exact module/wiring and RFAL distribution gates are
 resolved. Scale hardware behavior and physical calibration are not verified.
 Wi-Fi and transport behavior still require physical/on-network validation.
-Backend adapters, the production workflow/web UI, and OTA installation are not
-yet implemented.
+FilaBridge, the production workflow/web UI, and OTA installation are not yet
+implemented. Spoolman behavior still requires validation against a live pinned
+instance before release signoff.
 
 ## Responsibilities
 
@@ -165,8 +174,9 @@ both application slots.
 - Phase 6 configuration and networking compile and their platform-independent
   policy is host-tested, but Wi-Fi association, DHCP/DNS/mDNS/NTP, HTTP, and
   CA-verified HTTPS remain unverified on the physical station and target LAN.
-- Backend adapters, the production touchscreen workflow/web UI, and OTA
-  installation remain planned boundaries rather than completed features.
+- The Spoolman adapter and identity resolver are host-tested but not yet tested
+  against a live pinned server; FilaBridge, the production touchscreen
+  workflow/web UI, and OTA installation remain incomplete.
 
 ## Documentation
 

@@ -57,10 +57,23 @@ Versioning once releases begin.
   and on-device diagnostics.
 - Bounded HTTP transport with strict URL/header/body/response limits,
   redirects disabled, explicit DNS errors, and CA-verified HTTPS only.
+- Phase 7 Spoolman adapter pinned to the revalidated v0.26.1/current-master
+  contract with health/version and per-operation capability probes, bounded
+  normalized parsing, explicit create, location/field discovery, and guarded
+  write operations.
+- Concurrent-use preconditions and read-after-write verification for explicit
+  remaining-weight reconciliation, plus current merge-safe one-key custom-field
+  patch semantics.
+- Deterministic instance UUID, confirmed-cache, NFC UID, package/material, and
+  metadata resolution that returns conflicts/ambiguity instead of selecting a
+  plausible spool silently.
+- Schema-3 confirmed spool identity mappings with additive schema-1/schema-2
+  migrations, bounded persistence, normalization, and duplicate-conflict
+  rejection.
 
 ### Verified
 
-- Forty-nine native unit tests pass.
+- Sixty-nine native unit tests pass.
 - WT32-SC01 Plus firmware compiles against the pinned dependency set.
 - Physical Phase 1 hardware verification remains outstanding.
 - Physical ST25R3916B, NFC-V, and OpenPrintTag verification remains outstanding.

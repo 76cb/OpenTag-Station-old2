@@ -9,6 +9,7 @@ logical categories:
 - device identity and hardware revision;
 - Wi-Fi credentials and reconnect settings;
 - Spoolman URL/auth and configurable identity field keys;
+- confirmed OpenPrintTag instance UUID/NFC UID to Spoolman ID mappings;
 - FilaBridge URL/auth and selected printer ID;
 - scale calibration and load-cell profile;
 - toolhead enhancement profiles;
@@ -27,13 +28,14 @@ secrets from the input document.
 
 ## Schema baseline
 
-Schema 2 is the current write format. Schema 1 is accepted and migrated
-additively to schema 2. Unknown top-level and nested fields survive subsequent
-known-field edits and exports. Newer schemas, a different hardware ID, invalid
-types/ranges, malformed JSON, and documents above 16 KiB are rejected before
-the live configuration changes.
+Schema 3 is the current write format. Schema 1 is migrated to schema 2, then
+schema 2 is migrated additively to schema 3 with the NFC UID field key and an
+empty confirmed-identity mapping list. Unknown top-level and nested object
+fields survive subsequent known-field edits and exports. Newer schemas, a
+different hardware ID, invalid types/ranges, malformed JSON, and documents
+above 16 KiB are rejected before the live configuration changes.
 
-On the first schema-2 boot, the Phase 5 CRC-protected schema-1 NVS scale record
+On the first central-configuration boot, the Phase 5 CRC-protected schema-1 NVS scale record
 is imported into the document. New scale calibrations update the central
 document and mirror the legacy record so an older firmware rollback retains a
 usable calibration.
@@ -51,6 +53,11 @@ An OTA candidate must not destructively migrate the only readable copy before
 firmware validation. If a change cannot remain backward-readable, the updater
 creates a pre-migration backup and records minimum/maximum schema compatibility
 in the manifest. Rollback selects the matching configuration snapshot.
+
+Confirmed identity mappings are bounded to 64 entries. A mapping requires a
+positive Spoolman ID and an instance UUID, a 16-hex-character NFC UID, or both.
+UUID comparison is case-insensitive, NFC UIDs are normalized uppercase, and an
+identity already linked to another spool is rejected transactionally.
 
 ## Backup/import
 

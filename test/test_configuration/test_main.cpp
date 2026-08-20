@@ -102,12 +102,25 @@ const char* schema_one_document = R"json({
   "future_section": {"preserve_me": 42}
 })json";
 
+const char* schema_two_document = R"json({
+  "schema_version": 2,
+  "hardware_id": "wt32-sc01-plus-rev-a",
+  "device": {},
+  "wifi": {},
+  "spoolman": {"identity_field":"legacy_uuid"},
+  "filabridge": {},
+  "toolheads": [],
+  "reconciliation": {},
+  "setup": {},
+  "future_section": {"preserve_me": 43}
+})json";
+
 }  // namespace
 
 void setUp() {}
 void tearDown() {}
 
-void test_missing_document_creates_valid_schema_two_defaults() {
+void test_missing_document_creates_current_schema_defaults() {
   MemoryDocumentStore documents;
   LegacyScaleStore legacy;
   ConfigurationService service(documents, legacy);
@@ -158,6 +171,24 @@ void test_schema_one_migrates_additively_and_preserves_unknown_fields() {
       std::string::npos, exported.value().find("future_section"));
   TEST_ASSERT_NOT_EQUAL(
       std::string::npos, exported.value().find("preserve_me"));
+}
+
+void test_schema_two_migrates_identity_defaults_and_preserves_unknown_fields() {
+  MemoryDocumentStore documents;
+  documents.document = schema_two_document;
+  LegacyScaleStore legacy;
+  ConfigurationService service(documents, legacy);
+
+  TEST_ASSERT_TRUE(service.initialize().ok());
+  TEST_ASSERT_TRUE(service.status().migrated);
+  TEST_ASSERT_EQUAL_UINT32(2U, service.status().loaded_schema);
+  TEST_ASSERT_EQUAL_STRING("legacy_uuid", service.snapshot().spoolman.identity_field.c_str());
+  TEST_ASSERT_EQUAL_STRING("nfc_uid", service.snapshot().spoolman.nfc_uid_field.c_str());
+  TEST_ASSERT_EQUAL_UINT(0U, service.snapshot().spool_identity_mappings.size());
+  const auto exported = service.export_json(false);
+  TEST_ASSERT_TRUE(exported.ok());
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, exported.value().find("future_section"));
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, exported.value().find("preserve_me"));
 }
 
 void test_corrupt_primary_recovers_valid_backup_transactionally() {
@@ -308,6 +339,32 @@ void test_complete_toolhead_profile_round_trips() {
   TEST_ASSERT_EQUAL_STRING("Abrasive filament", profile.notes.c_str());
 }
 
+void test_confirmed_spool_mapping_round_trips_and_conflicts_are_rejected() {
+  MemoryDocumentStore documents;
+  LegacyScaleStore legacy;
+  ConfigurationService writer(documents, legacy);
+  TEST_ASSERT_TRUE(writer.initialize().ok());
+  opentag::domain::ConfirmedSpoolMapping mapping;
+  mapping.spool_id = 17;
+  mapping.instance_uuid = "00112233-4455-6677-8899-aabbccddeeff";
+  mapping.nfc_uid = "E004010203040506";
+  TEST_ASSERT_TRUE(writer.confirm_spool_identity_mapping(mapping).ok());
+
+  ConfigurationService reader(documents, legacy);
+  TEST_ASSERT_TRUE(reader.initialize().ok());
+  const auto restored = reader.load_spool_identity_mappings();
+  TEST_ASSERT_TRUE(restored.ok());
+  TEST_ASSERT_EQUAL_UINT(1U, restored.value().size());
+  TEST_ASSERT_EQUAL_INT32(17, restored.value().front().spool_id);
+  TEST_ASSERT_EQUAL_STRING(
+      "E004010203040506", restored.value().front().nfc_uid->c_str());
+
+  mapping.spool_id = 18;
+  TEST_ASSERT_FALSE(reader.confirm_spool_identity_mapping(mapping).ok());
+  TEST_ASSERT_EQUAL_UINT(
+      1U, reader.load_spool_identity_mappings().value().size());
+}
+
 void test_first_run_navigation_allows_incomplete_steps_and_persists_progress() {
   MemoryDocumentStore documents;
   LegacyScaleStore legacy;
@@ -330,9 +387,10 @@ void test_first_run_navigation_allows_incomplete_steps_and_persists_progress() {
 
 int main(int, char**) {
   UNITY_BEGIN();
-  RUN_TEST(test_missing_document_creates_valid_schema_two_defaults);
+  RUN_TEST(test_missing_document_creates_current_schema_defaults);
   RUN_TEST(test_legacy_scale_calibration_is_migrated_and_mirrored);
   RUN_TEST(test_schema_one_migrates_additively_and_preserves_unknown_fields);
+  RUN_TEST(test_schema_two_migrates_identity_defaults_and_preserves_unknown_fields);
   RUN_TEST(test_corrupt_primary_recovers_valid_backup_transactionally);
   RUN_TEST(test_invalid_import_is_transactional_and_wrong_hardware_is_rejected);
   RUN_TEST(test_default_export_redacts_all_credentials_and_ssid);
@@ -340,6 +398,7 @@ int main(int, char**) {
   RUN_TEST(test_failed_save_does_not_replace_live_configuration);
   RUN_TEST(test_validation_rejects_invalid_urls_and_duplicate_toolheads);
   RUN_TEST(test_complete_toolhead_profile_round_trips);
+  RUN_TEST(test_confirmed_spool_mapping_round_trips_and_conflicts_are_rejected);
   RUN_TEST(test_first_run_navigation_allows_incomplete_steps_and_persists_progress);
   return UNITY_END();
 }

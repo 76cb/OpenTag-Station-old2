@@ -48,10 +48,9 @@ schema-1 record with a magic value and CRC-32; malformed, incompatible, or
 corrupt data is rejected rather than used. NVS is outside both OTA application
 slots, so compatible firmware updates and rollbacks retain calibration.
 
-Phase 6 will migrate this record into the complete versioned configuration
-document and add export/import. Until that migration exists, the calibration
-blob is still accessed only through the central storage interface—no scale code
-addresses NVS directly.
+Phase 6 migrated this record into the complete versioned configuration document
+and added export/import. The calibration remains mirrored to the schema-1 NVS
+record for rollback compatibility; no scale code addresses NVS directly.
 
 ## Weight policy
 

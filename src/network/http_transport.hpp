@@ -36,9 +36,17 @@ struct HttpResponse {
   std::string content_type;
 };
 
-class HttpTransport {
+class IHttpTransport {
  public:
-  [[nodiscard]] core::Result<HttpResponse> perform(const HttpRequest& request);
+  virtual ~IHttpTransport() = default;
+  [[nodiscard]] virtual core::Result<HttpResponse> perform(
+      const HttpRequest& request) = 0;
+};
+
+class HttpTransport final : public IHttpTransport {
+ public:
+  [[nodiscard]] core::Result<HttpResponse> perform(
+      const HttpRequest& request) override;
 };
 
 }  // namespace opentag::network

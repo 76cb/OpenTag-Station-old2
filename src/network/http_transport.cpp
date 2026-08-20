@@ -235,6 +235,13 @@ core::Result<HttpResponse> HttpTransport::perform(const HttpRequest& request) {
   http.end();
   return core::Result<HttpResponse>::success(std::move(response));
 }
+#else
+core::Result<HttpResponse> HttpTransport::perform(const HttpRequest&) {
+  return core::Result<HttpResponse>::failure(
+      {core::ErrorCategory::network,
+       "HTTP transport is unavailable in a native build",
+       false});
+}
 #endif
 
 }  // namespace opentag::network

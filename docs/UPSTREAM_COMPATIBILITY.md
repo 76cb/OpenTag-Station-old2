@@ -9,7 +9,7 @@ interoperability claims.
 | Upstream | Revision/version | Status | Dependency boundary |
 |---|---|---|---|
 | OpenPrintTag | [`e0dab1a`](https://github.com/prusa3d/OpenPrintTag/commit/e0dab1ae16838d2c342e7cfc509455441b7d8eba), 2026-07-02 | Rechecked 2026-08-20; implemented and host-tested against official fixtures; physical tag pending | MIME record, regions, field maps, transaction rules |
-| Spoolman | v0.26.1 / [`6fd64f9`](https://github.com/Donkie/Spoolman/commit/6fd64f9ed441abeaad5e9c6831a0c7c3dacc2a23), 2026-08-17 | Source contract inspected, no live instance tested | `integrations/spoolman` only |
+| Spoolman | v0.26.1 / current `master` [`8d9eb73`](https://github.com/Donkie/Spoolman/commit/8d9eb7395da9553bdbf14b21231afe4e153f0a79), 2026-08-20 | Source contract revalidated and host fixtures pass; no live instance tested | `integrations/spoolman` only |
 | FilaBridge | latest tag v1.2.2; main [`f35cde8`](https://github.com/sargonas/filabridge/commit/f35cde87505e7a617307527b8e8431dd2dc65f62), 2026-08-11 | Correct maintained fork inspected, no live instance tested | `integrations/filabridge` only |
 | SpoolmanScale | [`ea0515a`](https://github.com/Niko11111/SpoolmanScale/commit/ea0515ad92ec2fcb65af8c5f0e2bc1a4d01d305b), 2026-08-16 | Hardware facts inspected only | No code/architecture dependency |
 
@@ -46,7 +46,7 @@ production enable flag remains false.
 | Adafruit BusIO | 1.17.4 |
 | ArduinoJson | 7.4.3 |
 | Native PlatformIO platform | 1.2.1 |
-| Configuration schema | 1 |
+| Configuration schema | 3 |
 
 ## Required Spoolman capabilities
 

@@ -9,6 +9,7 @@
 
 #include "core/result.hpp"
 #include "services/scale_service.hpp"
+#include "services/spool_identity_store.hpp"
 
 namespace opentag::config {
 
@@ -33,6 +34,7 @@ struct SpoolmanSettings {
   std::string url;
   std::string authentication_token;
   std::string identity_field{"opentag_instance_uuid"};
+  std::string nfc_uid_field{"nfc_uid"};
   std::string ca_certificate_pem;
 };
 
@@ -64,7 +66,7 @@ struct SetupProgress {
 };
 
 struct Configuration {
-  static constexpr std::uint32_t current_schema = 2U;
+  static constexpr std::uint32_t current_schema = 3U;
 
   std::uint32_t schema_version{current_schema};
   std::string hardware_id{"wt32-sc01-plus-rev-a"};
@@ -74,6 +76,7 @@ struct Configuration {
   FilaBridgeSettings filabridge;
   std::optional<services::ScaleCalibration> scale_calibration;
   std::vector<ToolheadProfile> toolheads;
+  std::vector<domain::ConfirmedSpoolMapping> spool_identity_mappings;
   ReconciliationSettings reconciliation;
   SetupProgress setup;
 
@@ -100,7 +103,8 @@ struct ConfigurationStatus {
   std::optional<core::Error> last_error;
 };
 
-class ConfigurationService final : public services::IScaleCalibrationStore {
+class ConfigurationService final : public services::IScaleCalibrationStore,
+                                   public services::ISpoolIdentityMappingStore {
  public:
   ConfigurationService(
       IConfigurationDocumentStore& document_store,
@@ -124,6 +128,10 @@ class ConfigurationService final : public services::IScaleCalibrationStore {
   load_scale_calibration() override;
   [[nodiscard]] core::Result<void> save_scale_calibration(
       const services::ScaleCalibration& calibration) override;
+  [[nodiscard]] core::Result<std::vector<domain::ConfirmedSpoolMapping>>
+  load_spool_identity_mappings() override;
+  [[nodiscard]] core::Result<void> confirm_spool_identity_mapping(
+      const domain::ConfirmedSpoolMapping& mapping) override;
 
  private:
   struct Impl;

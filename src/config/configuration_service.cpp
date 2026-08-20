@@ -145,6 +145,7 @@ void write_known(JsonDocument& document, const Configuration& configuration) {
   spoolman["url"] = configuration.spoolman.url;
   spoolman["authentication_token"] = configuration.spoolman.authentication_token;
   spoolman["identity_field"] = configuration.spoolman.identity_field;
+  spoolman["nfc_uid_field"] = configuration.spoolman.nfc_uid_field;
   spoolman["ca_certificate_pem"] = configuration.spoolman.ca_certificate_pem;
 
   auto filabridge = object_at(document, "filabridge");
@@ -170,6 +171,17 @@ void write_known(JsonDocument& document, const Configuration& configuration) {
     output["notes"] = profile.notes;
   }
 
+  document.remove("spool_identity_mappings");
+  auto mappings = document["spool_identity_mappings"].to<JsonArray>();
+  for (const auto& mapping : configuration.spool_identity_mappings) {
+    auto output = mappings.add<JsonObject>();
+    output["spool_id"] = mapping.spool_id;
+    if (mapping.instance_uuid.has_value()) {
+      output["instance_uuid"] = *mapping.instance_uuid;
+    }
+    if (mapping.nfc_uid.has_value()) output["nfc_uid"] = *mapping.nfc_uid;
+  }
+
   auto reconciliation = object_at(document, "reconciliation");
   reconciliation["normal_tolerance_grams"] =
       configuration.reconciliation.normal_tolerance_grams;
@@ -186,7 +198,7 @@ core::Result<void> migrate(JsonDocument& document, bool& migrated) {
     return core::Result<void>::failure(
         configuration_error("configuration root must be an object"));
   }
-  const auto schema = document["schema_version"].as<std::uint32_t>();
+  auto schema = document["schema_version"].as<std::uint32_t>();
   if (schema < 1U || schema > Configuration::current_schema) {
     return core::Result<void>::failure(
         configuration_error("configuration schema is not supported"));
@@ -217,6 +229,18 @@ core::Result<void> migrate(JsonDocument& document, bool& migrated) {
       reconciliation["warning_tolerance_grams"] = std::max(normal, 20.0F);
     }
     object_at(document, "setup");
+    document["schema_version"] = 2U;
+    schema = 2U;
+    migrated = true;
+  }
+  if (schema == 2U) {
+    auto spoolman = object_at(document, "spoolman");
+    if (!spoolman["nfc_uid_field"].is<const char*>()) {
+      spoolman["nfc_uid_field"] = "nfc_uid";
+    }
+    if (!document["spool_identity_mappings"].is<JsonArray>()) {
+      document["spool_identity_mappings"].to<JsonArray>();
+    }
     document["schema_version"] = Configuration::current_schema;
     migrated = true;
   }
@@ -256,6 +280,8 @@ core::Result<Configuration> read_configuration(const JsonDocument& document) {
       spoolman["authentication_token"], result.spoolman.authentication_token);
   result.spoolman.identity_field =
       text_or(spoolman["identity_field"], result.spoolman.identity_field);
+  result.spoolman.nfc_uid_field =
+      text_or(spoolman["nfc_uid_field"], result.spoolman.nfc_uid_field);
   result.spoolman.ca_certificate_pem = text_or(
       spoolman["ca_certificate_pem"], result.spoolman.ca_certificate_pem);
 
@@ -304,6 +330,30 @@ core::Result<Configuration> read_configuration(const JsonDocument& document) {
           profile.maximum_temperature_c);
       profile.notes = text_or(profile_json["notes"], profile.notes);
       result.toolheads.push_back(std::move(profile));
+    }
+  }
+
+  if (document["spool_identity_mappings"].is<JsonArrayConst>()) {
+    const auto mappings = document["spool_identity_mappings"].as<JsonArrayConst>();
+    if (mappings.size() > 64U) {
+      return core::Result<Configuration>::failure(
+          configuration_error("too many spool identity mappings"));
+    }
+    for (const auto value : mappings) {
+      if (!value.is<JsonObjectConst>()) {
+        return core::Result<Configuration>::failure(
+            configuration_error("spool identity mapping must be an object"));
+      }
+      const auto input = value.as<JsonObjectConst>();
+      domain::ConfirmedSpoolMapping mapping;
+      mapping.spool_id = number_or<std::int32_t>(input["spool_id"], 0);
+      if (input["instance_uuid"].is<const char*>()) {
+        mapping.instance_uuid = input["instance_uuid"].as<const char*>();
+      }
+      if (input["nfc_uid"].is<const char*>()) {
+        mapping.nfc_uid = input["nfc_uid"].as<const char*>();
+      }
+      result.spool_identity_mappings.push_back(std::move(mapping));
     }
   }
 
@@ -406,6 +456,7 @@ core::Result<void> Configuration::validate() const {
       spoolman.ca_certificate_pem.size() > 4096U ||
       filabridge.ca_certificate_pem.size() > 4096U ||
       spoolman.identity_field.empty() || spoolman.identity_field.size() > 64U ||
+      spoolman.nfc_uid_field.empty() || spoolman.nfc_uid_field.size() > 64U ||
       filabridge.selected_printer_id.size() > 128U) {
     return core::Result<void>::failure(
         configuration_error("backend settings are invalid"));
@@ -430,6 +481,45 @@ core::Result<void> Configuration::validate() const {
         !backend_ids.insert(profile.backend_id).second) {
       return core::Result<void>::failure(
           configuration_error("toolhead profile is invalid or duplicated"));
+    }
+  }
+  if (spool_identity_mappings.size() > 64U) {
+    return core::Result<void>::failure(
+        configuration_error("too many spool identity mappings"));
+  }
+  std::set<std::string> instance_uuids;
+  std::set<std::string> nfc_uids;
+  for (const auto& mapping : spool_identity_mappings) {
+    const bool instance_valid = mapping.instance_uuid.has_value() &&
+        !mapping.instance_uuid->empty() && mapping.instance_uuid->size() <= 64U;
+    const bool nfc_valid = mapping.nfc_uid.has_value() &&
+        mapping.nfc_uid->size() == 16U &&
+        std::all_of(mapping.nfc_uid->begin(), mapping.nfc_uid->end(), [](char value) {
+          return std::isxdigit(static_cast<unsigned char>(value)) != 0;
+        });
+    if (mapping.spool_id <= 0 || (!instance_valid && !nfc_valid) ||
+        (mapping.instance_uuid.has_value() && !instance_valid) ||
+        (mapping.nfc_uid.has_value() && !nfc_valid) ||
+        (mapping.instance_uuid.has_value() &&
+         !instance_uuids.insert([&]() {
+           auto value = *mapping.instance_uuid;
+           std::transform(value.begin(), value.end(), value.begin(), [](char character) {
+             return static_cast<char>(
+                 std::tolower(static_cast<unsigned char>(character)));
+           });
+           return value;
+         }()).second) ||
+        (mapping.nfc_uid.has_value() &&
+         !nfc_uids.insert([&]() {
+           auto value = *mapping.nfc_uid;
+           std::transform(value.begin(), value.end(), value.begin(), [](char character) {
+             return static_cast<char>(
+                 std::toupper(static_cast<unsigned char>(character)));
+           });
+           return value;
+         }()).second)) {
+      return core::Result<void>::failure(
+          configuration_error("spool identity mapping is invalid or duplicated"));
     }
   }
   if (!std::isfinite(reconciliation.normal_tolerance_grams) ||
@@ -690,6 +780,76 @@ core::Result<void> ConfigurationService::save_scale_calibration(
     return legacy_saved;
   }
   return core::Result<void>::success();
+}
+
+core::Result<std::vector<domain::ConfirmedSpoolMapping>>
+ConfigurationService::load_spool_identity_mappings() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (!status_.initialized) {
+    return core::Result<std::vector<domain::ConfirmedSpoolMapping>>::failure(
+        configuration_error("configuration service is not initialized"));
+  }
+  return core::Result<std::vector<domain::ConfirmedSpoolMapping>>::success(
+      configuration_.spool_identity_mappings);
+}
+
+core::Result<void> ConfigurationService::confirm_spool_identity_mapping(
+    const domain::ConfirmedSpoolMapping& mapping) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (!status_.initialized) {
+    return core::Result<void>::failure(
+        configuration_error("configuration service is not initialized"));
+  }
+  auto normalized = mapping;
+  if (normalized.instance_uuid.has_value()) {
+    std::transform(
+        normalized.instance_uuid->begin(), normalized.instance_uuid->end(),
+        normalized.instance_uuid->begin(), [](char character) {
+          return static_cast<char>(
+              std::tolower(static_cast<unsigned char>(character)));
+        });
+  }
+  if (normalized.nfc_uid.has_value()) {
+    std::transform(
+        normalized.nfc_uid->begin(), normalized.nfc_uid->end(),
+        normalized.nfc_uid->begin(), [](char character) {
+          return static_cast<char>(
+              std::toupper(static_cast<unsigned char>(character)));
+        });
+  }
+  auto updated = configuration_;
+  auto& mappings = updated.spool_identity_mappings;
+  for (const auto& existing : mappings) {
+    const auto equal_case_insensitive = [](const auto& left, const auto& right) {
+      return left.has_value() && right.has_value() &&
+          left->size() == right->size() &&
+          std::equal(left->begin(), left->end(), right->begin(), [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) ==
+                std::tolower(static_cast<unsigned char>(b));
+          });
+    };
+    if ((equal_case_insensitive(
+             normalized.instance_uuid, existing.instance_uuid) &&
+         existing.spool_id != normalized.spool_id) ||
+        (equal_case_insensitive(normalized.nfc_uid, existing.nfc_uid) &&
+         existing.spool_id != normalized.spool_id)) {
+      return core::Result<void>::failure(
+          configuration_error("identity is already mapped to a different spool"));
+    }
+  }
+  auto same_spool = std::find_if(
+      mappings.begin(), mappings.end(), [&](const auto& existing) {
+        return existing.spool_id == normalized.spool_id;
+      });
+  if (same_spool != mappings.end()) {
+    if (normalized.instance_uuid.has_value()) {
+      same_spool->instance_uuid = normalized.instance_uuid;
+    }
+    if (normalized.nfc_uid.has_value()) same_spool->nfc_uid = normalized.nfc_uid;
+  } else {
+    mappings.push_back(normalized);
+  }
+  return persist_locked(updated);
 }
 
 }  // namespace opentag::config

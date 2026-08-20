@@ -2,7 +2,7 @@
 
 ## Current checks
 
-The native suite currently validates 49 host-only cases across six suites:
+The native suite currently validates 69 host-only cases across eight suites:
 
 - zero-based backend to one-based human toolhead translation;
 - stable-weight gating and discrepancy confirmation;
@@ -35,6 +35,13 @@ The native suite currently validates 49 host-only cases across six suites:
   recovery;
 - incomplete first-run navigation, exponential reconnect backoff, and strict
   HTTP URL parsing including credential, fragment, scheme, and port rejection.
+- Spoolman health/version/capability negotiation, bounded normalized parsing,
+  URL-encoded identity filters, explicit creation, locations/field definitions,
+  concurrent-use protection, verified remaining-weight writes, and merge-safe
+  one-key extra updates;
+- deterministic instance UUID/cache/NFC UID/GTIN/package/material/metadata
+  resolution, duplicate and ambiguous-match handling, UUID/UID normalization,
+  plus schema-3 mapping migration, persistence, and conflict rejection.
 
 Run:
 
@@ -45,9 +52,9 @@ Run:
 
 The firmware build proves compilation of the display, touch, LVGL, storage,
 diagnostics, OpenPrintTag, NFC-V, ST25R3916B service, NAU7802/scale task,
-configuration/setup, Wi-Fi owner, and HTTP(S) transport paths. It does not prove
-their physical behavior, or any RFAL/frontend, scale accuracy, target-LAN,
-backend, or OTA behavior.
+configuration/setup, Wi-Fi owner, HTTP(S) transport, Spoolman adapter, and
+identity resolver paths. It does not prove their physical behavior, or any
+RFAL/frontend, scale accuracy, target-LAN/live-backend, or OTA behavior.
 
 ## Host unit tests
 
@@ -61,9 +68,10 @@ unknown CBOR types/keys, non-canonical ordering, and truncated data.
 
 ## Backend contract tests
 
-Release CI will run pinned containers and fixtures. Spoolman tests exercise
+Host fixtures now exercise
 version, list/get, identity filtering, merge-safe extra fields, locations,
-measurement/remaining update, and verification. FilaBridge tests exercise
+explicit creation, remaining-weight update, and verification. Release CI must
+also run a pinned live container. FilaBridge tests exercise
 health/version, printer IDs, all toolhead entries, zero-based mapping, map,
 status verification, unmap, conflicts, and printing state.
 

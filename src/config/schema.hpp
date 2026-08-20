@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef OPENTAG_CONFIG_SCHEMA_VERSION
-#define OPENTAG_CONFIG_SCHEMA_VERSION 1
+#define OPENTAG_CONFIG_SCHEMA_VERSION 3
 #endif
 
 namespace opentag::config {

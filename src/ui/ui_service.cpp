@@ -560,7 +560,8 @@ void UiService::refresh_setup() {
                    : "You may finish with incomplete steps";
       break;
     case services::SetupStep::welcome:
-      status = "Configuration schema 2";
+      status = "Configuration schema " +
+          std::to_string(configured.schema_version);
       break;
   }
   if (!setup_feedback_.empty()) status += "\n" + setup_feedback_;
