@@ -11,6 +11,8 @@ enum class ErrorCategory {
   api_changed,
   invalid_response,
   nfc_communication,
+  nfc_crc,
+  multiple_tags,
   unsupported_tag,
   invalid_openprinttag,
   tag_write_protected,

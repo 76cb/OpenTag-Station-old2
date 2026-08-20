@@ -64,6 +64,12 @@ high-output antenna drive. RFAL requires software-controlled chip select,
 interrupt handling, reset/control, monotonic timers, and protected bus/IRQ
 access in a multithreaded system.
 
+Those ESP32 primitives are implemented with injected pins, clock, SPI mode, and
+signal polarities. The implementation refuses incomplete configuration and uses
+a bounded recursive bus mutex plus an IRQ latch/acknowledgement path. No
+electrical defaults are instantiated because those values depend on the exact
+module checkpoint below.
+
 OpenPrintTag's current physical specification expects a circular reader antenna
 72–80 mm in diameter, 13.56 MHz resonance, typically 1 W RF output (1.6 W max),
 parallel and approximately concentric with the spool. A breakout board that only
