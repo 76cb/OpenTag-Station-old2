@@ -34,10 +34,21 @@ Versioning once releases begin.
 - Configurable ESP32 RFAL platform primitives for SPI transactions, power/reset
   GPIO, latched IRQ acknowledgement, monotonic timing, bounded bus locking, and
   critical sections, without hard-coded production pins or electrical guesses.
+- Bounded NAU7802 detection/setup/internal-calibration and raw-read adapter on a
+  dedicated I2C controller and FreeRTOS scale task with retrying diagnostics.
+- Moving-average scale processing with configurable stability threshold/time,
+  tare, signed reference calibration, negative/overload/disconnect detection,
+  and creep awareness.
+- CRC-protected schema-versioned NVS calibration persistence owned by the
+  central storage service.
+- Strict gross/empty/net weight semantics, deterministic empty-spool source
+  priority, and normal/warning/confirmation reconciliation policy.
 
 ### Verified
 
-- Twenty-two native unit tests pass.
+- Thirty-five native unit tests pass.
 - WT32-SC01 Plus firmware compiles against the pinned dependency set.
 - Physical Phase 1 hardware verification remains outstanding.
 - Physical ST25R3916B, NFC-V, and OpenPrintTag verification remains outstanding.
+- Physical NAU7802/load-cell calibration and repeatability verification remains
+  outstanding.

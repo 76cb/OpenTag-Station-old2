@@ -7,7 +7,7 @@
 | MCU/display | WT32-SC01 Plus, ESP32-S3, 480 × 320 ST7796 | Driver implemented and compiled; hardware test pending |
 | Touch | FT6336U-compatible controller at I2C `0x38` | Driver implemented and compiled; hardware test pending |
 | Flash/PSRAM | 16 MB flash, QSPI PSRAM configuration | Diagnostics/buffer policy compiled; hardware test pending |
-| Scale ADC | NAU7802 at I2C `0x2A` | Source-inspected; not tested here |
+| Scale ADC | NAU7802 at I2C `0x2A` | Driver/service implemented, compiled, and host-tested; hardware test pending |
 | Load cell | YZC-133, initial 2 kg target | User requirement |
 | NFC frontend | ST25R3916B, SPI, IRQ, reset/control | Mandatory; module/wiring unresolved |
 | Tag technology | NFC-V / ISO15693 | Confirmed by current OpenPrintTag specification |
@@ -96,8 +96,14 @@ reports NFC disabled.
 
 ## Scale assumptions
 
-The initial driver configuration will use the NAU7802 at 3.0 V LDO, gain 128,
-and a deliberately chosen sample rate after noise testing. Persistent scale data
-will include zero offset, calibration factor/reference weight, load-cell profile,
-and a schema version. A 5 kg cell is a profile/calibration change, not an
-application redesign.
+The driver uses the NAU7802 at 3.0 V LDO, gain 128, and 10 samples/second on the
+second ESP32 I2C controller so it cannot reconfigure the touch bus. Startup,
+revision detection, raw reads, internal calibration, and disconnect recovery are
+implemented with bounded waits. Persistent scale data includes zero offset,
+signed calibration factor, reference weight, capacity, schema, and CRC. A 5 kg
+cell is a profile/calibration change, not an application redesign.
+
+The 10-sample window and stability/creep thresholds are safe software defaults,
+not measured claims. Final values, calibration accuracy, repeatability, and
+mechanical overload behavior require the hardware procedure in
+[scale.md](scale.md).

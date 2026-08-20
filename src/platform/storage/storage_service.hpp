@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 
 #include <Preferences.h>
+
+#include "services/scale_service.hpp"
 
 namespace opentag::platform::storage {
 
@@ -16,11 +19,15 @@ struct StorageStatus {
   std::uint64_t filesystem_used_bytes{0};
 };
 
-class StorageService {
+class StorageService final : public services::IScaleCalibrationStore {
  public:
   bool initialize(std::uint32_t now_ms);
   void poll(std::uint32_t now_ms);
   [[nodiscard]] const StorageStatus& status() const { return status_; }
+  [[nodiscard]] core::Result<std::optional<services::ScaleCalibration>>
+  load_scale_calibration() override;
+  [[nodiscard]] core::Result<void> save_scale_calibration(
+      const services::ScaleCalibration& calibration) override;
 
  private:
   static constexpr std::uint32_t healthy_boot_after_ms = 30000U;
@@ -28,6 +35,7 @@ class StorageService {
   void mark_boot_healthy();
 
   Preferences preferences_;
+  std::mutex preferences_mutex_;
   StorageStatus status_;
   std::uint32_t boot_started_ms_{0};
   bool boot_pending_{false};

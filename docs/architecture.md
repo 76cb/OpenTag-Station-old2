@@ -54,10 +54,11 @@ queues will have overflow diagnostics. No worker may wait forever; every NFC,
 DNS, HTTP, and OTA operation gets a deadline.
 
 Phase 1 activates the UI owner as a pinned FreeRTOS task; it is the only context
-allowed to call LVGL. Scale, NFC, network, backend, and OTA ownership contracts
-have bounded queue/deadline definitions but their workers are deliberately not
-started until the corresponding subsystem exists. This avoids idle task stacks
-while preserving the intended concurrency boundary.
+allowed to call LVGL. Phase 5 activates a separate scale task on the second I2C
+controller; NAU7802 startup/calibration is bounded, missing hardware is retried,
+and snapshots cross into UI diagnostics through atomics. NFC, network, backend,
+and OTA ownership contracts remain defined but their workers are not started
+until the corresponding subsystem exists.
 
 The NFC protocol, configurable ESP32 RFAL primitives, and frontend orchestration
 are now implemented behind bounded interfaces. The vendor RFAL binding is
@@ -86,8 +87,9 @@ Tag presence is independently debounced as `NO_TAG`, `TAG_PRESENT`,
   cache → NFC UID → metadata candidates → explicit user choice.
 - `ToolheadManager`: obtains live mappings, applies reassignment/print safety,
   commands the adapter, then re-reads state and compares the exact spool ID.
-- `WeightReconciler`: operates only on stable measurements and requires
-  confirmation above tolerance.
+- `WeightReconciler`: distinguishes gross/empty/net values, resolves the
+  documented empty-weight source priority, operates only on stable valid
+  measurements, and uses normal/warning/confirmation bands.
 - `TagProvisioner`: plans writes, preserves unknown CBOR, writes only affected
   blocks, re-reads, decodes, and verifies.
 - `MaterialCompatibilityService`: advisory rules separate from mapping policy.

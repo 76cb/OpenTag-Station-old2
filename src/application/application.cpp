@@ -14,7 +14,7 @@ void Application::setup() {
 
   const auto& build = diagnostics::build_info;
   Serial.println();
-  Serial.println("OpenTag Station Phase 1 board bring-up");
+  Serial.println("OpenTag Station Phase 5 scale integration");
   Serial.printf("version=%s git=%s build=%s\n", build.project_version, build.git_sha, build.build_date);
   Serial.printf(
       "board=%s platform=%s framework=%s config_schema=%d\n",
@@ -36,7 +36,8 @@ void Application::setup() {
   const bool display_ready = display_.initialize();
   const auto idle_result = state_machine_.transition(ApplicationState::idle);
   const bool ui_task_started = display_ready && start_ui_task();
-  if (!idle_result.ok() || !ui_task_started) {
+  const bool scale_task_started = start_scale_task();
+  if (!idle_result.ok() || !ui_task_started || !scale_task_started) {
     if (idle_result.ok()) {
       state_machine_.transition(ApplicationState::error);
     }
@@ -58,12 +59,13 @@ void Application::setup() {
       status.coredump_partition_present ? "present" : "missing",
       ui_task_started ? "started" : "ERROR");
   Serial.printf(
-      "heap=%lu min_heap=%lu psram=%lu free_psram=%lu storage=%s\n",
+      "heap=%lu min_heap=%lu psram=%lu free_psram=%lu storage=%s scale_task=%s\n",
       static_cast<unsigned long>(status.free_heap_bytes),
       static_cast<unsigned long>(status.minimum_free_heap_bytes),
       static_cast<unsigned long>(status.psram_total_bytes),
       static_cast<unsigned long>(status.psram_free_bytes),
-      storage_ready ? "ready" : "degraded");
+      storage_ready ? "ready" : "degraded",
+      scale_task_started ? "started" : "ERROR");
 }
 
 void Application::loop() {
@@ -72,15 +74,33 @@ void Application::loop() {
   if (static_cast<std::uint32_t>(now_ms - last_serial_diagnostics_ms_) >= 30000U) {
     const auto status = diagnostics_.snapshot(now_ms);
     Serial.printf(
-        "health uptime=%lus heap=%lu psram_free=%lu ui=%s crash_streak=%u\n",
+        "health uptime=%lus heap=%lu psram_free=%lu ui=%s scale=%s raw=%ld "
+        "stable=%s crash_streak=%u\n",
         static_cast<unsigned long>(status.uptime_ms / 1000U),
         static_cast<unsigned long>(status.free_heap_bytes),
         static_cast<unsigned long>(status.psram_free_bytes),
         status.ui_task_running ? "running" : "stopped",
+        services::to_string(status.scale_state),
+        static_cast<long>(status.scale_raw_counts),
+        status.scale_stable ? "yes" : "no",
         status.crash_streak);
     last_serial_diagnostics_ms_ = now_ms;
   }
   delay(20);
+}
+
+bool Application::start_scale_task() {
+  constexpr std::uint32_t scale_stack_bytes = 6144U;
+  constexpr UBaseType_t scale_priority = 1U;
+  constexpr BaseType_t scale_core = 0;
+  return xTaskCreatePinnedToCore(
+             scale_task_entry,
+             "opentag-scale",
+             scale_stack_bytes,
+             this,
+             scale_priority,
+             &scale_task_handle_,
+             scale_core) == pdPASS;
 }
 
 bool Application::start_ui_task() {
@@ -110,6 +130,36 @@ void Application::ui_task_entry(void* context) {
   for (;;) {
     application->ui_.run_once(millis());
     vTaskDelay(pdMS_TO_TICKS(5));
+  }
+}
+
+void Application::scale_task_entry(void* context) {
+  auto* application = static_cast<Application*>(context);
+  constexpr std::uint32_t operation_timeout_ms = 1000U;
+  constexpr std::uint32_t retry_interval_ms = 5000U;
+  application->diagnostics_.set_scale_task_running(true);
+
+  auto last_initialize_attempt_ms = millis();
+  auto initialized = application->scale_.initialize(
+      last_initialize_attempt_ms, operation_timeout_ms).ok();
+  application->diagnostics_.set_scale_status(
+      application->scale_.status(), application->scale_.calibration());
+
+  for (;;) {
+    const auto now_ms = millis();
+    if (!initialized &&
+        static_cast<std::uint32_t>(now_ms - last_initialize_attempt_ms) >=
+            retry_interval_ms) {
+      last_initialize_attempt_ms = now_ms;
+      initialized = application->scale_.initialize(
+          now_ms, operation_timeout_ms).ok();
+    } else if (initialized) {
+      const auto poll_result = application->scale_.poll(now_ms);
+      (void)poll_result;
+    }
+    application->diagnostics_.set_scale_status(
+        application->scale_.status(), application->scale_.calibration());
+    vTaskDelay(pdMS_TO_TICKS(20U));
   }
 }
 

@@ -27,7 +27,7 @@ struct TaskContract {
 // initialized. The UI worker is the first active contract in Phase 1.
 inline constexpr std::array<TaskContract, 6> task_contracts = {{
     {TaskOwner::ui, "ui", 16U, 20U},
-    {TaskOwner::scale, "scale", 8U, 100U},
+    {TaskOwner::scale, "scale", 8U, 1000U},
     {TaskOwner::nfc, "nfc", 8U, 250U},
     {TaskOwner::network, "network", 8U, 1000U},
     {TaskOwner::backend, "backend", 12U, 5000U},

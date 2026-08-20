@@ -5,6 +5,7 @@
 
 #include "hardware/display/wt32_display.hpp"
 #include "platform/storage/storage_service.hpp"
+#include "services/scale_service.hpp"
 
 namespace opentag::diagnostics {
 
@@ -23,6 +24,21 @@ struct SystemSnapshot {
   bool filesystem_ready{false};
   bool coredump_partition_present{false};
   bool ui_task_running{false};
+  bool scale_task_running{false};
+  services::ScaleState scale_state{services::ScaleState::uninitialized};
+  bool scale_adc_ready{false};
+  bool scale_calibrated{false};
+  bool scale_persistence_available{true};
+  bool scale_weight_available{false};
+  bool scale_stable{false};
+  bool scale_negative{false};
+  bool scale_overload{false};
+  bool scale_creep_warning{false};
+  std::int32_t scale_raw_counts{0};
+  std::int32_t scale_filtered_counts{0};
+  std::int32_t scale_gross_milligrams{0};
+  std::int32_t scale_zero_offset_counts{0};
+  std::int32_t scale_factor_millicounts_per_gram{0};
 };
 
 class SystemDiagnostics {
@@ -36,12 +52,34 @@ class SystemDiagnostics {
   void set_ui_task_running(bool running) {
     ui_task_running_.store(running, std::memory_order_relaxed);
   }
+  void set_scale_task_running(bool running) {
+    scale_task_running_.store(running, std::memory_order_relaxed);
+  }
+  void set_scale_status(
+      const services::ScaleStatus& status,
+      const std::optional<services::ScaleCalibration>& calibration);
   [[nodiscard]] static const char* current_reset_reason();
 
  private:
   const hardware::display::Wt32Display& display_;
   const platform::storage::StorageService& storage_;
   std::atomic_bool ui_task_running_{false};
+  std::atomic_bool scale_task_running_{false};
+  std::atomic<std::uint8_t> scale_state_{
+      static_cast<std::uint8_t>(services::ScaleState::uninitialized)};
+  std::atomic_bool scale_adc_ready_{false};
+  std::atomic_bool scale_calibrated_{false};
+  std::atomic_bool scale_persistence_available_{true};
+  std::atomic_bool scale_weight_available_{false};
+  std::atomic_bool scale_stable_{false};
+  std::atomic_bool scale_negative_{false};
+  std::atomic_bool scale_overload_{false};
+  std::atomic_bool scale_creep_warning_{false};
+  std::atomic<std::int32_t> scale_raw_counts_{0};
+  std::atomic<std::int32_t> scale_filtered_counts_{0};
+  std::atomic<std::int32_t> scale_gross_milligrams_{0};
+  std::atomic<std::int32_t> scale_zero_offset_counts_{0};
+  std::atomic<std::int32_t> scale_factor_millicounts_per_gram_{0};
 };
 
 }  // namespace opentag::diagnostics

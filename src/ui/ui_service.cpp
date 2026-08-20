@@ -3,10 +3,27 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
+#include <cstdio>
+
 #include "boards/wt32_sc01_plus_rev_a.hpp"
 #include "diagnostics/build_info.hpp"
 
 namespace opentag::ui {
+namespace {
+
+void format_milli(char* output, std::size_t size, std::int32_t value) {
+  const auto wide = static_cast<std::int64_t>(value);
+  const auto absolute = wide < 0 ? -wide : wide;
+  std::snprintf(
+      output,
+      size,
+      "%s%lld.%03lld",
+      wide < 0 ? "-" : "",
+      static_cast<long long>(absolute / 1000),
+      static_cast<long long>(absolute % 1000));
+}
+
+}  // namespace
 
 using Board = boards::Wt32Sc01PlusRevA;
 
@@ -177,6 +194,22 @@ void UiService::build_diagnostics_screen() {
 
 void UiService::refresh_diagnostics(std::uint32_t now_ms) {
   const auto status = diagnostics_.snapshot(now_ms);
+  char weight[24] = "not calibrated";
+  if (status.scale_weight_available) {
+    format_milli(weight, sizeof(weight), status.scale_gross_milligrams);
+  }
+  char factor[24] = "n/a";
+  if (status.scale_calibrated) {
+    format_milli(
+        factor, sizeof(factor), status.scale_factor_millicounts_per_gram);
+  }
+  const char* scale_quality = status.scale_overload
+                                  ? "OVERLOAD"
+                                  : status.scale_negative
+                                        ? "NEGATIVE"
+                                        : status.scale_creep_warning
+                                              ? "CREEP"
+                                              : status.scale_stable ? "stable" : "moving";
   lv_label_set_text_fmt(
       system_label_,
       "SYSTEM\nReset: %s\nUptime: %lus\nBoots: %lu  crash streak: %u",
@@ -200,9 +233,18 @@ void UiService::refresh_diagnostics(std::uint32_t now_ms) {
       status.coredump_partition_present ? "present" : "missing");
   lv_label_set_text_fmt(
       touch_label_,
-      "HARDWARE\nDisplay: %s\nTouch: %s\nTap controls across full screen",
+      "HARDWARE\nDisplay: %s  Touch: %s\nScale: %s (%s)\n"
+      "ADC: %ld / %ld\nGross: %s g  %s\nCal: z=%ld f=%s",
       status.display_ready ? "ST7796 ready" : "ERROR",
-      status.touch_configured ? "FT6336 configured" : "ERROR");
+      status.touch_configured ? "FT6336 ready" : "ERROR",
+      services::to_string(status.scale_state),
+      status.scale_persistence_available ? "saved" : "not saved",
+      static_cast<long>(status.scale_raw_counts),
+      static_cast<long>(status.scale_filtered_counts),
+      weight,
+      scale_quality,
+      static_cast<long>(status.scale_zero_offset_counts),
+      factor);
 }
 
 void UiService::note_interaction(std::uint32_t now_ms) {

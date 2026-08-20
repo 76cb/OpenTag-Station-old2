@@ -23,9 +23,12 @@ where appropriate.
 ## Schema baseline
 
 The foundation defines schema 1 as the minimum and maximum readable version.
-The first persisted implementation will store a complete document plus checksum
-and retain unknown keys on read/write. Calibration is a first-class subtree, not
-an incidental preference.
+The Phase 5 scale implementation stores one central, fixed-size schema-1
+calibration record with a magic value and CRC-32. It contains zero offset,
+signed counts per gram, reference mass, and load-cell capacity. Invalid or
+unknown-schema records are rejected. Phase 6 will migrate this into a complete
+document plus checksum and retain unknown keys on read/write. Calibration stays
+a first-class subtree, not an incidental preference.
 
 ## Migration rules
 

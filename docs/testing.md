@@ -2,7 +2,7 @@
 
 ## Current checks
 
-The native suite currently validates 22 host-only cases across three suites:
+The native suite currently validates 35 host-only cases across four suites:
 
 - zero-based backend to one-based human toolhead translation;
 - stable-weight gating and discrepancy confirmation;
@@ -23,6 +23,12 @@ The native suite currently validates 22 host-only cases across three suites:
 - NFC-V UID byte-order normalization, geometry, lock-map, and full-image reads;
 - minimal full-block diff plans, locked-block refusal, per-write tag identity,
   multiple-tag refusal, and exact block readback verification.
+- scale configuration validation, ADC/internal-calibration failures, tare and
+  reference calibration math, positive/negative load-cell orientation, moving
+  average and continuous stability gating, negative/overload states, disconnect
+  recovery, persistence failures, and creep warnings;
+- empty-spool source priority, invalid net-weight refusal, and distinct normal,
+  warning, and confirmation-required reconciliation bands.
 
 Run:
 
@@ -32,9 +38,9 @@ Run:
 ```
 
 The firmware build proves compilation of the display, touch, LVGL, storage,
-diagnostics, OpenPrintTag, NFC-V, and ST25R3916B service paths. It does not prove
-their physical behavior, or any scale, RFAL/frontend, Wi-Fi, backend, or OTA
-behavior.
+diagnostics, OpenPrintTag, NFC-V, ST25R3916B service, and NAU7802/scale task
+paths. It does not prove their physical behavior, or any RFAL/frontend, scale
+accuracy, Wi-Fi, backend, or OTA behavior.
 
 ## Host unit tests
 

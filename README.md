@@ -13,8 +13,8 @@ no PN532 implementation or fallback.
 
 ## Project status
 
-The repository contains the Phase 0 research baseline, compiled Phase 1 board
-bring-up, and the hardware-independent portions of Phases 2–4:
+The repository contains the Phase 0 research baseline and implemented,
+compiled software through Phase 5:
 
 - pinned PlatformIO, ESP32, LVGL, display, scale, and JSON dependencies;
 - A/B OTA partition layout;
@@ -40,16 +40,24 @@ bring-up, and the hardware-independent portions of Phases 2–4:
 - configurable ESP32 RFAL SPI/GPIO/IRQ/timer/mutex primitives plus a testable
   ST25R3916B bring-up/recovery sequence that keeps the RF field and frontend
   powered down after a failed step;
-- 22 native tests covering the domain foundation, official OpenPrintTag
-  fixtures and malformed inputs, NFC-V safety, and frontend recovery.
+- a bounded NAU7802 driver on the second I2C controller, a dedicated retrying
+  scale task, moving-average/stability/creep/overload processing, tare and
+  signed reference calibration, and CRC-protected schema-versioned NVS
+  persistence;
+- strict gross/empty/net weight semantics, documented empty-weight source
+  priority, and normal/warning/confirmation reconciliation bands;
+- 35 native tests covering the domain foundation, official OpenPrintTag
+  fixtures and malformed inputs, NFC-V safety, frontend recovery, and scale
+  processing/fault behavior.
 
-The Phase 1–4 software sources and WT32 firmware image compile, and the host
+The Phase 1–5 software sources and WT32 firmware image compile, and the host
 tests pass.
 Display, touch, backlight, storage, and PSRAM behavior still require execution
 on the actual board, so Phase 1 is not hardware-verified. NFC cannot be connected
 to a real frontend until the exact module/wiring and RFAL distribution gates are
-resolved. Scale, networking, backend adapters, the production UI/web UI, and OTA
-installation are not yet implemented.
+resolved. Scale hardware behavior and physical calibration are not verified.
+Networking, backend adapters, the production UI/web UI, and OTA installation
+are not yet implemented.
 
 ## Responsibilities
 
@@ -108,10 +116,11 @@ Connect the WT32-SC01 Plus over USB, identify its serial port, and run:
 
 The firmware boots to serial and an on-device hardware diagnostics screen. Use
 the full display, brightness slider, and Sleep button to verify touch geometry,
-backlight control, and wake behavior. Confirm NVS, LittleFS, coredump, heap, and
-PSRAM status on screen and in the serial health line. Do not enable the NFC build
-flag until the exact ST25R3916B module and wiring checkpoint have been signed
-off.
+backlight control, and wake behavior. Confirm NVS, LittleFS, coredump, heap,
+PSRAM, and live scale state on screen and in the serial health line. Follow the
+[scale validation procedure](docs/scale.md) before trusting weight values. Do
+not enable the NFC build flag until the exact ST25R3916B module and wiring
+checkpoint have been signed off.
 
 ## Firmware updates and recovery
 
@@ -138,7 +147,10 @@ both application slots.
   through RFAL or on a physical tag.
 - Spoolman and FilaBridge contracts were source-inspected, not tested against
   running instances.
-- Scale, networking, backend adapters, production touchscreen/web UI, and OTA
+- The scale subsystem is compiled and host-tested but the NAU7802/load cell,
+  calibration accuracy, repeatability, and persistence remain unverified on the
+  physical station.
+- Networking, backend adapters, production touchscreen/web UI, and OTA
   installation remain planned boundaries rather than completed features.
 
 ## Documentation
@@ -147,6 +159,7 @@ both application slots.
 - [Hardware assumptions](docs/hardware.md)
 - [Wiring checkpoint](docs/wiring.md)
 - [OpenPrintTag strategy](docs/openprinttag.md)
+- [Scale subsystem](docs/scale.md)
 - [Spoolman adapter](docs/spoolman.md)
 - [FilaBridge adapter](docs/filabridge.md)
 - [Configuration and migrations](docs/configuration.md)

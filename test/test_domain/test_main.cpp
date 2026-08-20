@@ -10,6 +10,8 @@
 #include "services/weight_reconciler.hpp"
 
 using opentag::domain::EmptyWeightSource;
+using opentag::domain::EmptyWeightCandidates;
+using opentag::domain::EmptyWeightResolver;
 using opentag::domain::Toolhead;
 using opentag::domain::WeightSnapshot;
 using opentag::events::ApplicationEvent;
@@ -18,6 +20,7 @@ using opentag::events::EventType;
 using opentag::integrations::BackendCapabilities;
 using opentag::integrations::BackendCapability;
 using opentag::services::ReconciliationDecision;
+using opentag::services::ReconciliationTolerances;
 using opentag::services::WeightReconciler;
 using opentag::application::ApplicationState;
 using opentag::application::ApplicationStateMachine;
@@ -56,6 +59,56 @@ void test_large_weight_difference_requires_confirmation() {
 
   const auto result = WeightReconciler::compare(snapshot, 5.0F);
   TEST_ASSERT_FLOAT_WITHIN(0.01F, 549.1F, *result.measured_remaining_grams);
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(ReconciliationDecision::confirmation_required),
+      static_cast<int>(result.decision));
+}
+
+void test_empty_weight_resolver_uses_documented_priority_and_exposes_source() {
+  EmptyWeightCandidates candidates;
+  candidates.openprinttag_grams = 190.0F;
+  candidates.spoolman_spool_grams = 191.0F;
+  candidates.package_default_grams = 192.0F;
+  candidates.vendor_default_grams = 193.0F;
+  candidates.manual_grams = 194.0F;
+  const auto resolved = EmptyWeightResolver::resolve(candidates);
+  TEST_ASSERT_TRUE(resolved.has_value());
+  TEST_ASSERT_FLOAT_WITHIN(0.01F, 190.0F, resolved->grams);
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(EmptyWeightSource::openprinttag),
+      static_cast<int>(resolved->source));
+
+  candidates.openprinttag_grams = -1.0F;
+  const auto fallback = EmptyWeightResolver::resolve(candidates);
+  TEST_ASSERT_TRUE(fallback.has_value());
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(EmptyWeightSource::spoolman_spool),
+      static_cast<int>(fallback->source));
+}
+
+void test_weight_model_rejects_negative_net_and_reconciliation_has_three_bands() {
+  WeightSnapshot invalid;
+  invalid.physical = {100.0F, true};
+  invalid.empty_spool_grams = 200.0F;
+  TEST_ASSERT_FALSE(invalid.physical_remaining_grams().has_value());
+
+  WeightSnapshot snapshot;
+  snapshot.physical = {700.0F, true};
+  snapshot.empty_spool_grams = 200.0F;
+  snapshot.empty_weight_source = EmptyWeightSource::manual;
+  snapshot.spoolman_remaining_grams = 496.0F;
+  snapshot.tag_remaining_grams = 493.0F;
+  auto result = WeightReconciler::compare(
+      snapshot, ReconciliationTolerances{5.0F, 20.0F});
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(ReconciliationDecision::warning),
+      static_cast<int>(result.decision));
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.01F, 7.0F, *result.maximum_absolute_difference_grams);
+
+  snapshot.tag_remaining_grams = 470.0F;
+  result = WeightReconciler::compare(
+      snapshot, ReconciliationTolerances{5.0F, 20.0F});
   TEST_ASSERT_EQUAL_INT(
       static_cast<int>(ReconciliationDecision::confirmation_required),
       static_cast<int>(result.decision));
@@ -138,6 +191,8 @@ int main(int, char**) {
   RUN_TEST(test_toolhead_numbering_is_translated_once);
   RUN_TEST(test_unstable_weight_cannot_reconcile);
   RUN_TEST(test_large_weight_difference_requires_confirmation);
+  RUN_TEST(test_empty_weight_resolver_uses_documented_priority_and_exposes_source);
+  RUN_TEST(test_weight_model_rejects_negative_net_and_reconciliation_has_three_bands);
   RUN_TEST(test_capabilities_are_explicit);
   RUN_TEST(test_event_queue_is_bounded_and_fifo);
   RUN_TEST(test_unresolved_nfc_wiring_stays_disabled);
