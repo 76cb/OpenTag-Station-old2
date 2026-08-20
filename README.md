@@ -13,8 +13,8 @@ no PN532 implementation or fallback.
 
 ## Project status
 
-The repository contains the Phase 0 research baseline and the compiled Phase 1
-board bring-up:
+The repository contains the Phase 0 research baseline, compiled Phase 1 board
+bring-up, and the hardware-independent portions of Phases 2–4:
 
 - pinned PlatformIO, ESP32, LVGL, display, scale, and JSON dependencies;
 - A/B OTA partition layout;
@@ -31,14 +31,25 @@ board bring-up:
   detection, reset reason, uptime, heap, and PSRAM diagnostics;
 - a hardware diagnostics screen and typed application/tag-presence state
   machines;
-- native tests for workflow transitions, stationary-tag suppression, task
-  contracts, toolhead numbering, capabilities, events, and weight safety.
+- a bounded Type 5 TLV, NDEF, and CBOR OpenPrintTag codec pinned to the current
+  official fixture revision, including all defined main/auxiliary fields,
+  validation, and byte-preserving consumed-weight updates;
+- an NFC-V protocol boundary for UID normalization, single-tag enforcement,
+  geometry, lock status, full-image reads, minimal block-diff plans, per-block
+  presence checks, and exact readback verification;
+- configurable ESP32 RFAL SPI/GPIO/IRQ/timer/mutex primitives plus a testable
+  ST25R3916B bring-up/recovery sequence that keeps the RF field and frontend
+  powered down after a failed step;
+- 22 native tests covering the domain foundation, official OpenPrintTag
+  fixtures and malformed inputs, NFC-V safety, and frontend recovery.
 
-The Phase 1 sources and WT32 firmware image compile, and the host tests pass.
+The Phase 1–4 software sources and WT32 firmware image compile, and the host
+tests pass.
 Display, touch, backlight, storage, and PSRAM behavior still require execution
-on the actual board, so Phase 1 is not hardware-verified. Scale, NFC, networking,
-backend adapters, the production UI/web UI, and OTA installation are not yet
-implemented.
+on the actual board, so Phase 1 is not hardware-verified. NFC cannot be connected
+to a real frontend until the exact module/wiring and RFAL distribution gates are
+resolved. Scale, networking, backend adapters, the production UI/web UI, and OTA
+installation are not yet implemented.
 
 ## Responsibilities
 
@@ -123,10 +134,12 @@ both application slots.
   repository.
 - ST RFAL is selected but not yet acquired, pinned, or vendored under ST's terms.
 - The ST25R3916B module, antenna, and WT32 pin assignment remain unresolved.
+- NFC-V and OpenPrintTag behavior is host-unit-tested but has not been exercised
+  through RFAL or on a physical tag.
 - Spoolman and FilaBridge contracts were source-inspected, not tested against
   running instances.
-- Scale, NFC, networking, backend adapters, production touchscreen/web UI, and
-  OTA installation remain planned boundaries rather than completed features.
+- Scale, networking, backend adapters, production touchscreen/web UI, and OTA
+  installation remain planned boundaries rather than completed features.
 
 ## Documentation
 

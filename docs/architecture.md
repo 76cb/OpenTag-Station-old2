@@ -59,6 +59,12 @@ have bounded queue/deadline definitions but their workers are deliberately not
 started until the corresponding subsystem exists. This avoids idle task stacks
 while preserving the intended concurrency boundary.
 
+The NFC protocol, configurable ESP32 RFAL primitives, and frontend orchestration
+are now implemented behind bounded interfaces. The vendor RFAL binding is
+intentionally absent until the exact ST distribution and module wiring are
+available. Unit tests use deterministic transports/backends; production code
+cannot bypass the wiring guard.
+
 ## Application states
 
 The coordinator will use a typed state machine:
@@ -161,9 +167,9 @@ diagnostic export, not for hiding unbounded growth.
 |---:|---|---|
 | 0 | Research and foundation | Current upstream revisions are recorded; both native tests and pinned WT32 firmware build pass; unverified hardware is labeled. |
 | 1 | Board bring-up | Implemented and compiled; serial, display, full-screen touch, storage, PSRAM, reset diagnostics, and responsive LVGL loop must still pass on the actual board. |
-| 2 | ST25R3916B bring-up | Exact module/wiring is signed off; SPI identity, reset, IRQ, RFAL initialization, and recoverable timeout pass on hardware. |
-| 3 | NFC-V | A real tag inventories reliably; UID/geometry and single/multi-block reads work; block writes are re-read and verified; removal/errors recover without reboot. |
-| 4 | OpenPrintTag | Host fixtures pass and one real official-format tag is decoded, safely modified, written through ST25R3916B, re-read, and semantically verified. |
+| 2 | ST25R3916B bring-up | Sequence/recovery service unit-tested; exact RFAL distribution, module/wiring, concrete backend, and all physical checks remain gated. |
+| 3 | NFC-V | Protocol contracts, single-tag/geometry/locks/read/write verification are unit-tested; RFAL binding and real-tag verification remain gated. |
+| 4 | OpenPrintTag | Official host fixtures decode and safely modify with semantic verification; real-tag transaction through ST25R3916B remains gated. |
 | 5 | Scale | NAU7802 raw/tare/calibration/filter/stability behavior passes with reference weights; calibration survives power cycles and export/import. |
 | 6 | Spoolman | Version/capability probes and pinned contract tests pass; identity resolution is deterministic; remaining-weight writes are stable, explicit, merge-safe, and verified. |
 | 7 | FilaBridge | Pinned contract tests pass for printer/toolheads/mappings/map/unmap; zero-based IDs normalize once; assignment success requires exact state re-read. |

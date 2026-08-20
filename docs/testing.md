@@ -2,7 +2,7 @@
 
 ## Current checks
 
-The native suite currently validates nine host-only cases:
+The native suite currently validates 22 host-only cases across three suites:
 
 - zero-based backend to one-based human toolhead translation;
 - stable-weight gating and discrepancy confirmation;
@@ -13,6 +13,16 @@ The native suite currently validates nine host-only cases:
 - bounded queue/deadline contracts for UI, scale, NFC, network, backend, and
   OTA owners;
 - unresolved NFC wiring remains disabled.
+- the required ST25R3916B bring-up order, safe failure shutdown, and complete
+  recovery without reboot;
+- exact layout and field decoding of an official OpenPrintTag FFF fixture;
+- byte preservation for an official unknown-field fixture during auxiliary
+  consumed-weight modification;
+- Type 5/NDEF/CBOR truncation, bounds, duplicate-key, nesting, and UTF-8-safe
+  parsing behavior;
+- NFC-V UID byte-order normalization, geometry, lock-map, and full-image reads;
+- minimal full-block diff plans, locked-block refusal, per-write tag identity,
+  multiple-tag refusal, and exact block readback verification.
 
 Run:
 
@@ -21,9 +31,10 @@ Run:
 .venv/bin/pio run --environment wt32-sc01-plus
 ```
 
-The Phase 1 firmware build proves compilation of the actual display, touch,
-LVGL, storage, and diagnostics paths. It does not prove their physical behavior,
-or any scale, NFC, Wi-Fi, backend, or OTA behavior.
+The firmware build proves compilation of the display, touch, LVGL, storage,
+diagnostics, OpenPrintTag, NFC-V, and ST25R3916B service paths. It does not prove
+their physical behavior, or any scale, RFAL/frontend, Wi-Fi, backend, or OTA
+behavior.
 
 ## Host unit tests
 

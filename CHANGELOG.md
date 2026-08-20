@@ -22,9 +22,22 @@ Versioning once releases begin.
   partition discovery, reset, uptime, heap, and PSRAM diagnostics.
 - Typed application and debounced tag-presence state machines plus runtime task
   ownership/deadline contracts.
+- Pinned OpenPrintTag Type 5/NDEF/bounded-CBOR codec with complete current field
+  model, validation, official fixtures, and unknown-field-preserving auxiliary
+  consumed-weight updates.
+- NFC-V single-tag discovery, UID normalization, geometry/security status,
+  multi-block image reads, minimal write plans, tag-change protection, and exact
+  block readback verification.
+- ST25R3916B bring-up/recovery service boundary covering power, reset, identity,
+  IRQ, RFAL initialization, and RF field sequencing while RFAL/wiring remain
+  gated.
+- Configurable ESP32 RFAL platform primitives for SPI transactions, power/reset
+  GPIO, latched IRQ acknowledgement, monotonic timing, bounded bus locking, and
+  critical sections, without hard-coded production pins or electrical guesses.
 
 ### Verified
 
-- Nine native unit tests pass.
+- Twenty-two native unit tests pass.
 - WT32-SC01 Plus firmware compiles against the pinned dependency set.
 - Physical Phase 1 hardware verification remains outstanding.
+- Physical ST25R3916B, NFC-V, and OpenPrintTag verification remains outstanding.
