@@ -24,6 +24,11 @@ struct Wt32Sc01PlusRevA {
   static constexpr const char* id = "wt32-sc01-plus-rev-a";
   static constexpr std::uint16_t display_width = 480;
   static constexpr std::uint16_t display_height = 320;
+  static constexpr std::uint16_t display_native_width = 320;
+  static constexpr std::uint16_t display_native_height = 480;
+  static constexpr std::uint32_t lcd_write_frequency_hz = 40000000U;
+  static constexpr std::uint32_t touch_frequency_hz = 400000U;
+  static constexpr std::uint8_t display_rotation = 1;
 
   // Built-in ST7796 8-bit parallel bus, verified against the physical
   // platform used by the reference hardware. These are not NFC pins.
@@ -35,6 +40,8 @@ struct Wt32Sc01PlusRevA {
   static constexpr std::int8_t lcd_chip_select = -1;
   static constexpr std::int8_t lcd_reset = 4;
   static constexpr std::int8_t lcd_backlight = 45;
+  static constexpr std::uint32_t lcd_backlight_frequency_hz = 44100U;
+  static constexpr std::uint8_t lcd_backlight_pwm_channel = 7;
 
   // Built-in FT6336U-compatible touch controller.
   static constexpr std::int8_t touch_sda = 6;

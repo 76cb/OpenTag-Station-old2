@@ -4,7 +4,8 @@
 
 The baseline is the official
 [OpenPrintTag repository at `e0dab1a`](https://github.com/prusa3d/OpenPrintTag/commit/e0dab1ae16838d2c342e7cfc509455441b7d8eba),
-inspected 2026-08-17. The format intentionally has no explicit version number:
+inspected 2026-08-17 and rechecked 2026-08-20. The format intentionally has no
+explicit version number:
 compatible fields are added under stable integer keys, deprecated keys are not
 reused, and an incompatible future format would use another MIME type.
 
@@ -30,7 +31,7 @@ cannot corrupt UUID derivation.
 
 ## Model and codec boundaries
 
-The codec will be host-testable and independent of NFC hardware:
+The codec is host-testable and independent of NFC hardware:
 
 ```text
 raw tag bytes
@@ -40,14 +41,23 @@ raw tag bytes
   -> OpenPrintTag normalized model + validation report
 ```
 
-Encoding produces a proposed byte image and a minimal block-diff plan. It never
-writes hardware. The NFC-V layer executes that plan and reports observed bytes;
-the provisioner re-parses and semantically verifies them.
+Consumed-weight encoding produces a proposed byte image without changing the
+allocated region layout. Untouched CBOR key/value encodings—including unknown
+future fields—remain byte-for-byte intact. The codec decodes the proposed image
+again before returning it. The NFC-V layer then produces a full-block diff,
+rejects locked blocks, checks the one expected UID before each write, rereads
+each affected block, and compares exact bytes. It never reports a transport
+write as verified merely because the write command returned success.
 
-The domain model covers identities, GTIN, class/type/name/abbreviation, brand,
-dates, nominal and actual weights/lengths, empty container weight, colors,
-temperatures and material properties, write protection, consumed weight,
-workgroup, storage, user fields, and preserved unknown entries.
+The domain model covers every main and auxiliary field defined at the pinned
+revision: identities, GTIN, class/type/name/abbreviation, brand and origin,
+dates, nominal and actual weights/lengths, container properties, RGB/LAB/RAL
+colors, temperatures, FFF and SLA material properties, write protection,
+consumed weight, workgroup, storage/purchase data, and preserved unknown entries.
+Parsing is capped at a 4096-byte image, 512 bytes per CBOR region, 128 map
+entries, and 12 nesting levels; malformed bounds, duplicate keys, invalid UTF-8,
+non-finite data, and invalid field relationships are rejected or surfaced as
+validation errors.
 
 ## Safe update transaction
 
@@ -74,7 +84,11 @@ vendor command documentation.
 
 ## Test fixtures
 
-Fixtures will be derived from the official utilities/tests and carry their
-upstream revision. Required cases: valid, minimal, optional fields, unknown CBOR,
-write-protected, malformed, truncated, unusual geometry, future keys, multiple
-NDEF records, non-canonical ordering, tag removal, and block-write mismatch.
+The native suite embeds two 312-byte official fixtures from revision `e0dab1a`:
+the normal FFF example and the two-step unknown-field update result. It verifies
+their documented region layout and fields, safe auxiliary modification, and
+unknown main-field byte preservation. Synthetic fault cases cover truncation,
+oversize images, invalid offsets, duplicate keys, excess nesting, locks, tag
+replacement, multiple tags, and block readback mismatch. Additional official
+minimal/optional/max-payload fixtures and parser fuzzing remain release-hardening
+work rather than a physical-NFC dependency.

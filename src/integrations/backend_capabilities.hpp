@@ -20,6 +20,11 @@ enum class BackendCapability : std::uint32_t {
   websocket_status = 1U << 12U,
   nfc_mapping = 1U << 13U,
   print_history = 1U << 14U,
+  health = 1U << 15U,
+  runtime_version = 1U << 16U,
+  search_spools = 1U << 17U,
+  list_extra_fields = 1U << 18U,
+  update_extra_fields = 1U << 19U,
 };
 
 class BackendCapabilities {
@@ -31,6 +36,8 @@ class BackendCapabilities {
   [[nodiscard]] bool has(BackendCapability capability) const {
     return (bits_ & static_cast<std::uint32_t>(capability)) != 0U;
   }
+
+  [[nodiscard]] std::uint32_t bits() const { return bits_; }
 
  private:
   std::uint32_t bits_{0};

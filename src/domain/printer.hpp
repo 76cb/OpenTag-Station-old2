@@ -9,6 +9,24 @@
 
 namespace opentag::domain {
 
+enum class PrinterState {
+  unknown,
+  idle,
+  printing,
+  paused,
+  attention,
+  finished,
+  stopped,
+  error,
+  offline,
+  not_configured,
+};
+
+[[nodiscard]] constexpr bool is_active_print_state(PrinterState state) {
+  return state == PrinterState::printing || state == PrinterState::paused ||
+      state == PrinterState::attention;
+}
+
 struct Toolhead {
   std::string printer_id;
   int backend_id{0};
@@ -29,7 +47,8 @@ struct Toolhead {
 struct Printer {
   std::string id;
   std::string display_name;
-  std::string state;
+  PrinterState state{PrinterState::unknown};
+  std::string raw_state;
   std::vector<Toolhead> toolheads;
 };
 

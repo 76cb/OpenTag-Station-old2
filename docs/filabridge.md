@@ -60,19 +60,36 @@ Application and UI code never perform ad-hoc `+1` conversions.
    confirmation.
 4. POST the mapping command with a request deadline.
 5. Treat the HTTP result only as command acceptance.
-6. Re-read `/api/status` with bounded retries/backoff.
+6. Perform one fresh bounded re-read of `/api/printers` and `/api/status`.
 7. Locate the response by printer ID and backend toolhead ID.
 8. Confirm its `spool_id` exactly equals the requested Spoolman ID.
 9. Publish `assignment_confirmed`; otherwise return a structured mismatch or
    availability error.
 
-No offline assignment is queued for automatic future replay. FilaBridge remains
+There is no automatic retry of a destructive command and no offline assignment
+is queued for future replay. FilaBridge remains
 responsible for displaced-spool location rules and all print-consumption logic.
+
+The production adapter and transaction policy are implemented. The touchscreen
+shows the configured stable printer's T1–T5 state and sends commands to a
+bounded backend worker. Occupied mappings require `Replace`; active printing
+and unverified/offline printer states require a clearly labeled advanced action.
+Disabled local toolhead profiles cannot be assigned. The UI remains read-only
+when the selected printer, resolved spool, or guarded FilaBridge mapping
+capability is unavailable.
 
 ## Security and compatibility notes
 
 FilaBridge documents no built-in authentication and is intended for a private
-network. The device must make that risk visible and should support authenticated
-reverse-proxy URLs without leaking credentials. Unknown versions remain usable
-when capability probes succeed. Any changed path/shape is isolated to this
-adapter and recorded as sanitized response metadata, never raw secrets.
+network. The adapter supports a configured Basic/Bearer header for an
+authenticated reverse proxy without exposing it in state or diagnostics.
+Unknown versions remain connected/read-capable when concrete probes succeed,
+but write capabilities stay guarded. Any changed path/shape is isolated to this
+adapter and returned as a structured error, never as raw credential-bearing
+request data.
+
+Formal release support currently covers FilaBridge v1.2.2. Current main commit
+`f35cde8` was separately source-inspected; its runtime reports `dev`, so it is a
+tracking fixture rather than a formal version declaration. A live v1.2.2
+instance and real Prusa XL still must pass mapping, reassignment, active-print,
+and unmapping acceptance tests before release signoff.

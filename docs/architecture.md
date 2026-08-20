@@ -43,6 +43,7 @@ FreeRTOS tasks will own slow or blocking work:
 | Task | Owns | Must not own |
 |---|---|---|
 | UI | LVGL calls and view state | HTTP, long NFC operations, flash writes |
+| Configuration | serialized document commits and setup progress | LVGL calls |
 | NFC | RFAL worker, presence state, tag I/O | OpenPrintTag business decisions |
 | Scale | ADC sampling, filtering, stability | inventory writes |
 | Network | Wi-Fi, DNS, HTTP transport | UI transitions |
@@ -53,9 +54,28 @@ Tasks exchange bounded events/commands. Payload ownership will be explicit and
 queues will have overflow diagnostics. No worker may wait forever; every NFC,
 DNS, HTTP, and OTA operation gets a deadline.
 
+Phase 1 activates the UI owner as a pinned FreeRTOS task; it is the only context
+allowed to call LVGL. Phase 5 activates a separate scale task on the second I2C
+controller; NAU7802 startup/calibration is bounded, missing hardware is retried,
+and snapshots cross into UI diagnostics through atomics. Phase 6 activates the
+network task and a bounded configuration worker. UI callbacks enqueue settings
+commits; only the configuration worker writes the LittleFS document. Network
+status crosses into diagnostics through a locked snapshot. Phase 8 activates a
+bounded backend worker: it owns Spoolman/FilaBridge probing, decoded-spool
+resolution commands, assignment commands, and exact readback verification. UI
+callbacks only enqueue commands and render the coordinator's locked snapshot.
+NFC and OTA ownership contracts remain defined but their workers are not
+started until the corresponding subsystem exists.
+
+The NFC protocol, configurable ESP32 RFAL primitives, and frontend orchestration
+are now implemented behind bounded interfaces. The vendor RFAL binding is
+intentionally absent until the exact ST distribution and module wiring are
+available. Unit tests use deterministic transports/backends; production code
+cannot bypass the wiring guard.
+
 ## Application states
 
-The coordinator will use a typed state machine:
+The application state machine and Phase 8 workflow coordinator use typed state:
 
 ```text
 BOOTING -> IDLE -> TAG_DETECTED -> READING_TAG -> TAG_PARSED
@@ -67,6 +87,9 @@ SPOOL_READY -> RECONCILING -> WRITING_TAG -> SPOOL_READY
 
 Tag presence is independently debounced as `NO_TAG`, `TAG_PRESENT`,
 `TAG_PROCESSED`, `TAG_REMOVED` so one stationary spool does not retrigger reads.
+The workflow snapshot separately models waiting for stable weight, offline
+resolution, no match, explicit multi-match selection, spool readiness, and
+verified assignment so backend failure never erases local tag/scale facts.
 
 ## Domain services
 
@@ -74,8 +97,9 @@ Tag presence is independently debounced as `NO_TAG`, `TAG_PRESENT`,
   cache → NFC UID → metadata candidates → explicit user choice.
 - `ToolheadManager`: obtains live mappings, applies reassignment/print safety,
   commands the adapter, then re-reads state and compares the exact spool ID.
-- `WeightReconciler`: operates only on stable measurements and requires
-  confirmation above tolerance.
+- `WeightReconciler`: distinguishes gross/empty/net values, resolves the
+  documented empty-weight source priority, operates only on stable valid
+  measurements, and uses normal/warning/confirmation bands.
 - `TagProvisioner`: plans writes, preserves unknown CBOR, writes only affected
   blocks, re-reads, decodes, and verifies.
 - `MaterialCompatibilityService`: advisory rules separate from mapping policy.
@@ -154,16 +178,16 @@ diagnostic export, not for hiding unbounded growth.
 | Phase | Scope | Acceptance criterion |
 |---:|---|---|
 | 0 | Research and foundation | Current upstream revisions are recorded; both native tests and pinned WT32 firmware build pass; unverified hardware is labeled. |
-| 1 | Board bring-up | Serial, display, full-screen touch, storage, PSRAM, reset diagnostics, and responsive LVGL loop pass on the actual board. |
-| 2 | ST25R3916B bring-up | Exact module/wiring is signed off; SPI identity, reset, IRQ, RFAL initialization, and recoverable timeout pass on hardware. |
-| 3 | NFC-V | A real tag inventories reliably; UID/geometry and single/multi-block reads work; block writes are re-read and verified; removal/errors recover without reboot. |
-| 4 | OpenPrintTag | Host fixtures pass and one real official-format tag is decoded, safely modified, written through ST25R3916B, re-read, and semantically verified. |
+| 1 | Board bring-up | Implemented and compiled; serial, display, full-screen touch, storage, PSRAM, reset diagnostics, and responsive LVGL loop must still pass on the actual board. |
+| 2 | ST25R3916B bring-up | Sequence/recovery service unit-tested; exact RFAL distribution, module/wiring, concrete backend, and all physical checks remain gated. |
+| 3 | NFC-V | Protocol contracts, single-tag/geometry/locks/read/write verification are unit-tested; RFAL binding and real-tag verification remain gated. |
+| 4 | OpenPrintTag | Official host fixtures decode and safely modify with semantic verification; real-tag transaction through ST25R3916B remains gated. |
 | 5 | Scale | NAU7802 raw/tare/calibration/filter/stability behavior passes with reference weights; calibration survives power cycles and export/import. |
-| 6 | Spoolman | Version/capability probes and pinned contract tests pass; identity resolution is deterministic; remaining-weight writes are stable, explicit, merge-safe, and verified. |
-| 7 | FilaBridge | Pinned contract tests pass for printer/toolheads/mappings/map/unmap; zero-based IDs normalize once; assignment success requires exact state re-read. |
-| 8 | Main workflow | On hardware, place → identify → weigh → resolve → display T1–T5 → assign → verify completes while backend outages degrade safely. |
-| 9 | OTA | Valid A→B and B→A updates preserve config/calibration; manifest hardware/size/SHA checks reject bad images; an early crash rolls back. |
-| 10 | Web UI/API | Versioned `/api/v1` and browser UI use the same services as LVGL; config, diagnostics, logs, calibration, update, and raw-tag paths pass tests. |
+| 6 | Configuration + networking | One migrated settings service, resilient first-run setup, Wi-Fi/backoff/status, and bounded CA-verified HTTP(S) pass host/build gates; physical LAN behavior remains gated. |
+| 7 | Spoolman | Version/capability probes and pinned contract tests pass; identity resolution is deterministic; remaining-weight writes are stable, explicit, merge-safe, and verified. |
+| 8 | FilaBridge + main workflow | Pinned contract tests pass for printer/toolheads/mappings/map/unmap; numbering normalizes once; place → identify → weigh → resolve → T1–T5 → assign → verify degrades safely. |
+| 9 | Web UI/API | Versioned `/api/v1` and browser UI use the same services as LVGL; config, diagnostics, logs, calibration, update, and raw-tag paths pass tests. |
+| 10 | OTA | Valid A→B and B→A updates preserve config/calibration; manifest hardware/size/SHA checks reject bad images; an early crash rolls back. |
 | 11 | Release hardening | Pinned compatibility, parser, migration, fault, performance, memory, HIL, and rollback suites pass; recovery artifacts and release documentation are published. |
 
 Every milestone must leave both the firmware environment and native tests
